@@ -155,9 +155,11 @@ function getRunningTodos() {
 
     const category = String(r[2] || 'Quick / Admin').trim();
     const estMin = Number(r[3]) || 15;
-    const isDaily = Boolean(r[4]);
-    let isDone = Boolean(r[5]);
-    const completedDate = String(r[6] || '').trim();
+    const isDaily = r[4] === true || String(r[4]).trim().toUpperCase() === 'TRUE';
+    let isDone = r[5] === true || String(r[5]).trim().toUpperCase() === 'TRUE';
+    const completedDate = r[6] instanceof Date
+      ? Utilities.formatDate(r[6], PM_TZ, 'yyyy-MM-dd')
+      : String(r[6] || '').trim();
     const scheduledSlot = String(r[8] || '').trim();
 
     if (isDaily && isDone && completedDate !== todayStr) {
@@ -181,6 +183,24 @@ function getRunningTodos() {
   return activeTodos;
 }
 
+function completeRunningTodo(todoId) {
+  const sheet = ensureRunningTodosSheet_();
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return [];
+
+  const todayStr = Utilities.formatDate(new Date(), PM_TZ, 'yyyy-MM-dd');
+  const data = sheet.getRange(2, 1, lastRow - 1, 9).getValues();
+
+  for (let i = 0; i < data.length; i++) {
+    if (String(data[i][0]) === String(todoId)) {
+      sheet.getRange(i + 2, 6).setValue(true);
+      sheet.getRange(i + 2, 7).setNumberFormat('@').setValue(todayStr);
+      sheet.getRange(i + 2, 9).setValue('');
+      break;
+    }
+  }
+  return getRunningTodos();
+}
 function getInitialDashboardData() {
   return {
     cards: readProjectCards_(true),
