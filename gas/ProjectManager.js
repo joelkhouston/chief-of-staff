@@ -3,7 +3,9 @@
  * Universal 3-Slot Task Scheduler (10m Buffer), Project Breakdowns & Tagged Gmail Triage
  */
 
-const PM_TZ = typeof TIMEZONE !== 'undefined' ? TIMEZONE : 'America/Bogota';
+const PM_TZ = PropertiesService.getScriptProperties().getProperty('USER_TIMEZONE')
+  || Session.getScriptTimeZone()
+  || 'America/Bogota';
 const SCHOOL_BRIDGE_URL = 'PASTE_COJOWA_WEB_APP_URL_HERE?token=YOUR_SECRET_TOKEN';
 const COS_GMAIL_LABEL = 'ChiefOfStaff';
 
@@ -33,6 +35,37 @@ const DEFAULT_PROJECTS = [
     ]
   }
 ];
+function getGeminiApiKey_() {
+  const key = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
+  if (!key || !String(key).trim()) {
+    throw new Error('No Gemini API key saved yet. Tap the ⚙ icon in the top-right to paste your free Google AI Studio key.');
+  }
+  return String(key).trim();
+}
+
+function getAppSettings() {
+  const props = PropertiesService.getScriptProperties();
+  const key = props.getProperty('GEMINI_API_KEY') || '';
+  return {
+    hasKey: Boolean(key),
+    maskedKey: key ? '••••••••' + key.slice(-4) : '',
+    timezone: props.getProperty('USER_TIMEZONE') || Session.getScriptTimeZone() || 'America/Bogota'
+  };
+}
+
+function saveAppSettings(apiKey, timezone) {
+  const props = PropertiesService.getScriptProperties();
+  const cleanKey = String(apiKey || '').trim();
+  const cleanTz = String(timezone || '').trim();
+
+  if (cleanKey) {
+    props.setProperty('GEMINI_API_KEY', cleanKey);
+  }
+  if (cleanTz) {
+    props.setProperty('USER_TIMEZONE', cleanTz);
+  }
+  return getAppSettings();
+}
 
 function ensureProjectsSheet_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
