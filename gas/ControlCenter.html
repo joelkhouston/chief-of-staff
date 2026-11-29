@@ -36,13 +36,14 @@
       padding: 4px;
       border-radius: 10px;
       border: 1px solid #30363d;
+      align-items: center;
     }
     .tab-btn {
       background: transparent;
       color: #8b949e;
       border: none;
       border-radius: 7px;
-      padding: 6px 12px;
+      padding: 6px 11px;
       font-size: 12.5px;
       font-weight: 600;
       cursor: pointer;
@@ -64,7 +65,7 @@
     }
 
     /* Buttons & Inputs */
-    input[type="text"], textarea, select {
+    input[type="text"], input[type="password"], input[type="number"], textarea, select {
       width: 100%;
       background: #0d1117;
       color: #e6edf3;
@@ -128,11 +129,10 @@
     /* Capture Bar */
     .capture-row {
       display: flex;
-      gap: 8px;
+      gap: 6px;
       align-items: center;
       flex-wrap: wrap;
     }
-    .capture-row input { flex: 1; min-width: 220px; }
 
     /* Focus Now Option Cards */
     .focus-option {
@@ -161,7 +161,7 @@
     }
     .rank-badge.alt { background: #21262d; color: #c9d1d9; border: 1px solid #30363d; }
 
-    /* Clean Task Rows (Shared across Running List & Projects) */
+    /* Clean Task Rows */
     .task-row {
       padding: 8px 0;
       border-top: 1px solid #21262d;
@@ -199,7 +199,7 @@
       color: #8b949e;
       margin-right: 6px;
     }
-    .cat-pill.Spanish { background: #9e6a032b; border-color: #d2992266; color: #e3b341; }
+    .cat-pill.Spanish, .cat-pill.Daily { background: #9e6a032b; border-color: #d2992266; color: #e3b341; }
     .sched-pill {
       display: inline-block;
       font-size: 10.5px;
@@ -264,7 +264,6 @@
     .meta-text { font-size: 11.5px; color: #8b949e; }
     .status-msg { margin-top: 8px; font-size: 12px; color: #3fb950; }
     .error-msg { margin-top: 8px; font-size: 12px; color: #ff7b72; }
-    .dump-log { margin: 6px 0 0 18px; padding: 0; font-size: 12px; color: #aff5b4; }
     .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   </style>
 </head>
@@ -277,22 +276,104 @@
         <button class="tab-btn" id="tabBtnProjects" onclick="switchTab('projects')">Projects<span id="badgeProjects" class="tab-badge">0</span></button>
         <button class="tab-btn" id="tabBtnInbox" onclick="switchTab('inbox')">Inbox<span id="badgeInbox" class="tab-badge" style="display:none;">0</span></button>
         <button class="tab-btn" id="tabBtnCalendar" onclick="switchTab('calendar')">Calendar</button>
+        <button class="tab-btn" id="btnSettingsToggle" onclick="toggleSettingsDrawer()" title="Settings & Daily Habits">⚙</button>
       </nav>
     </header>
 
+    <!-- ==================== COLLAPSIBLE SETTINGS & DAILY HABITS DRAWER ==================== -->
+    <div id="settingsDrawer" class="card" style="display:none; border-color:#58a6ff66;">
+      <div class="section-header">
+        <span class="section-title">Settings &amp; Personalization</span>
+        <button class="secondary mini" onclick="toggleSettingsDrawer()">Close</button>
+      </div>
+
+      <!-- 1. API Key -->
+      <div class="meta-text" style="margin-bottom:6px;">
+        <strong>1. Gemini API Key:</strong> Get a free key from
+        <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="color:#79c0ff;">Google AI Studio ↗</a>.
+        Stored privately in your own Google account.
+      </div>
+      <input type="password" id="settingApiKey" style="margin-bottom:10px;" placeholder="Paste Gemini API key (AIza...)">
+
+      <!-- 2. Schedule & Timezone -->
+      <div class="meta-text" style="margin-bottom:6px;"><strong>2. Schedule &amp; Time Zone</strong></div>
+      <div class="two-col" style="margin-bottom:8px;">
+        <input type="text" id="settingTimezone" placeholder="Time zone (e.g., America/Chicago)">
+        <select id="settingCutoffHour">
+          <option value="17">5:00 PM cutoff</option>
+          <option value="18">6:00 PM cutoff</option>
+          <option value="19" selected>7:00 PM cutoff</option>
+          <option value="20">8:00 PM cutoff</option>
+          <option value="21">9:00 PM cutoff</option>
+          <option value="22">10:00 PM cutoff</option>
+        </select>
+      </div>
+      <div style="display:flex; align-items:center; gap:8px; margin-bottom:10px;">
+        <label for="settingBufferMins" class="meta-text">Brain-break buffer (mins):</label>
+        <input type="number" id="settingBufferMins" min="0" max="30" value="10" style="width:72px;">
+      </div>
+
+      <!-- 3. Personal AI Context -->
+      <div class="meta-text" style="margin-bottom:6px;"><strong>3. Your Role &amp; AI Priorities</strong></div>
+      <textarea id="settingCharter" rows="2" style="margin-bottom:8px;" placeholder="e.g., High school teacher & grad student. Prioritize grading and prep in the morning; batch emails after 3 PM."></textarea>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:14px;">
+        <span id="settingsStatusText" class="meta-text">Checking settings...</span>
+        <button class="mini" onclick="submitAppSettings()">Save Settings</button>
+      </div>
+
+      <!-- 4. Daily Recurring Habits -->
+      <div style="border-top:1px solid #30363d; padding-top:12px;">
+        <div class="section-header" style="margin-bottom:4px;">
+          <span class="section-title">Daily Recurring Habits</span>
+        </div>
+        <div class="meta-text" style="margin-bottom:8px;">
+          Reset automatically every morning (or type <code>...daily</code> / <code>...daily for 10 days</code> in the quick-add bar). Put fixed-time events on Google Calendar.
+        </div>
+        <div style="display:flex; gap:6px; margin-bottom:8px;">
+          <input type="text" id="newHabitInput" placeholder="e.g., Spanish practice or Read daily for 14 days" style="flex:1;">
+          <select id="newHabitMins" style="width:78px;">
+            <option value="5">5m</option>
+            <option value="10">10m</option>
+            <option value="15" selected>15m</option>
+            <option value="30">30m</option>
+            <option value="45">45m</option>
+            <option value="60">60m</option>
+          </select>
+          <button class="mini" onclick="createDailyHabit()">+ Add</button>
+        </div>
+        <div id="dailyHabitsList"></div>
+      </div>
+    </div>
+
     <!-- ==================== TAB 1: FOCUS NOW (DEFAULT CALM VIEW) ==================== -->
     <div id="viewFocus">
-    <!-- Single-Line Capture + What Do I Do Now? -->
-   <div class="card">
-     <div class="capture-row" style="gap:6px;">
-       <input type="text" id="captureInput" style="flex-basis:100%;" placeholder="Quick task or morning brain dump...">
-       <button id="btnQuickAdd" style="padding:9px 11px; font-size:12px;" onclick="handleCaptureSubmit(false)" title="Add directly to Running To-Do List">+ Add</button>
-       <button id="btnSortDump" class="secondary" style="padding:9px 11px; font-size:12px;" onclick="handleCaptureSubmit(true)" title="AI-sort into Projects & Running List">Sort Dump</button>
-       <button id="btnWhatNow" class="hero-btn" style="padding:9px 12px; font-size:12px; flex:1;" onclick="runWhatDoIDoNow()">What Do I Do Now?</button>
-     </div>
-     <div id="captureFeedback"></div>
-     <ul id="dumpLogList" class="dump-log" style="display:none;"></ul>
-   </div>
+      <!-- Single-Line Capture + What Do I Do Now? -->
+      <div class="card">
+        <div class="capture-row">
+          <input type="text" id="captureInput" style="flex-basis:100%;" placeholder="Quick task (e.g. '...daily') or paste a list...">
+          <button id="btnQuickAdd" style="padding:9px 11px; font-size:12px;" onclick="handleCaptureSubmit(false)" title="Add directly to Running To-Do List">+ Add</button>
+          <button id="btnBreakDown" class="secondary" style="padding:9px 11px; font-size:12px;" onclick="handleCaptureSubmit(true)" title="Break down notes into an editable checklist">Break Down</button>
+          <button id="btnWhatNow" class="hero-btn" style="padding:9px 12px; font-size:12px; flex:1;" onclick="runWhatDoIDoNow()">What Do I Do Now?</button>
+        </div>
+        <div id="captureFeedback"></div>
+      </div>
+
+      <!-- Task Breakdown Staging / Approval Card -->
+      <div id="breakdownReviewCard" class="card" style="display:none; border-color:#58a6ff66;">
+        <div class="section-header" style="margin-bottom:8px;">
+          <span class="section-title" id="breakdownReviewTitle">Review Task Breakdown</span>
+          <div style="display:flex; gap:6px;">
+            <button type="button" class="secondary mini" id="btnToggleAllBreakdown" onclick="toggleAllBreakdownItems()">Deselect All</button>
+            <button type="button" class="secondary mini" onclick="discardBreakdownReview()" title="Discard all">×</button>
+          </div>
+        </div>
+        <div id="breakdownReviewList"></div>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:10px; padding-top:8px; border-top:1px solid #30363d;">
+          <span class="meta-text">Unchecked items will be tossed.</span>
+          <button type="button" class="hero-btn" id="btnApproveBreakdown" style="padding:8px 14px; font-size:12px;" onclick="approveSelectedBreakdownItems()">Approve Selected (0)</button>
+        </div>
+      </div>
 
       <!-- What to Focus On Now (Live Window Options) -->
       <div class="card" id="focusNowCard">
@@ -301,7 +382,7 @@
           <button class="plan-fill mini" onclick="runWhatDoIDoNow()">Refresh Window</button>
         </div>
         <div id="focusNowBanner" class="meta-text" style="font-size:13px; color:#c9d1d9;">
-          Click <strong>What Do I Do Now?</strong> to check your live calendar window (with a 10-minute brain break) and see your top priorities that fit right now.
+          Click <strong>What Do I Do Now?</strong> to check your live calendar window (with your brain-break buffer) and see your top priorities that fit right now.
         </div>
         <div id="focusNowAdvice" class="meta-text" style="margin-top:4px;"></div>
         <div id="focusNowOptions"></div>
@@ -312,7 +393,7 @@
       <div class="card">
         <div class="section-header">
           <span class="section-title">Running To-Do List</span>
-          <span class="meta-text">10m buffer • 7:00 PM cutoff</span>
+          <span class="meta-text" id="runningRulesLabel">10m buffer • 7:00 PM cutoff</span>
         </div>
         <div id="runningTodoList" class="meta-text">Loading tasks...</div>
       </div>
@@ -335,7 +416,7 @@
           <button class="secondary mini" onclick="toggleNewProjectForm()">Close</button>
         </div>
         <div class="two-col" style="margin-bottom:8px;">
-          <input type="text" id="newCardName" placeholder="Project title (e.g., 5-Day Video Sprint)">
+          <input type="text" id="newCardName" placeholder="Project title (e.g., Weekly Video Sprint)">
           <select id="newCardTier">
             <option value="Tier 1B - Consulting/PD" selected>Tier 1B - Consulting/PD</option>
             <option value="Tier 1A - Teaching">Tier 1A - Teaching</option>
@@ -377,7 +458,7 @@
     <div id="viewCalendar" style="display:none;">
       <div id="suggestCard" class="card" style="display:none; border-color:#388bfd88;">
         <div class="section-header">
-          <span class="section-title">Options for Selected Plan Period</span>
+          <span class="section-title">Options for Selected Window</span>
           <button class="secondary mini" onclick="document.getElementById('suggestCard').style.display='none'">Close</button>
         </div>
         <div id="suggestWindowLabel" style="font-size:13px; color:#58a6ff; font-weight:600;"></div>
@@ -400,9 +481,22 @@
   <script>
     let allCardsCache = [];
     let runningTodosCache = [];
+    let currentBufferMins = 10;
+    let breakdownStagingItems = [];
+    let breakdownStagingProjects = [];
 
+    loadAppSettings();
     loadDashboard();
     loadAgenda();
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
 
     function switchTab(tabName) {
       const map = {
@@ -417,6 +511,121 @@
       });
     }
 
+    /* ================= SETTINGS & DAILY HABITS DRAWER ================= */
+    function toggleSettingsDrawer() {
+      const el = document.getElementById('settingsDrawer');
+      const opening = el.style.display === 'none';
+      el.style.display = opening ? 'block' : 'none';
+      if (opening) loadAppSettings();
+    }
+
+    function loadAppSettings() {
+      google.script.run.withSuccessHandler(info => {
+        if (!info) return;
+        currentBufferMins = Number(info.bufferMins ?? 10);
+        document.getElementById('settingTimezone').value = info.timezone || '';
+        document.getElementById('settingCutoffHour').value = String(info.cutoffHour || 19);
+        document.getElementById('settingBufferMins').value = currentBufferMins;
+        document.getElementById('settingCharter').value = info.charter || '';
+
+        const metaBadge = document.getElementById('runningRulesLabel');
+        if (metaBadge) {
+          metaBadge.textContent = `${currentBufferMins}m buffer • ${info.cutoffLabel} cutoff`;
+        }
+
+        const st = document.getElementById('settingsStatusText');
+        if (info.hasKey) {
+          st.style.color = '#3fb950';
+          st.textContent = `Key active (${info.maskedKey})`;
+        } else {
+          st.style.color = '#ff7b72';
+          st.textContent = 'No API key saved yet — paste one above to activate AI features';
+          document.getElementById('settingsDrawer').style.display = 'block';
+        }
+
+        renderDailyHabitsList(info.dailyHabits || []);
+      }).getAppSettings();
+    }
+
+    function submitAppSettings() {
+      const payload = {
+        apiKey: document.getElementById('settingApiKey').value.trim(),
+        timezone: document.getElementById('settingTimezone').value.trim(),
+        cutoffHour: document.getElementById('settingCutoffHour').value,
+        bufferMins: document.getElementById('settingBufferMins').value,
+        charter: document.getElementById('settingCharter').value
+      };
+      const st = document.getElementById('settingsStatusText');
+      st.style.color = '#8b949e';
+      st.textContent = 'Saving...';
+
+      google.script.run
+        .withSuccessHandler(info => {
+          document.getElementById('settingApiKey').value = '';
+          currentBufferMins = Number(info.bufferMins ?? 10);
+          st.style.color = '#3fb950';
+          st.textContent = info.hasKey ? `Saved! (${info.maskedKey})` : 'Settings saved (still need API key)';
+          const metaBadge = document.getElementById('runningRulesLabel');
+          if (metaBadge) {
+            metaBadge.textContent = `${currentBufferMins}m buffer • ${info.cutoffLabel} cutoff`;
+          }
+        })
+        .withFailureHandler(err => {
+          st.style.color = '#ff7b72';
+          st.textContent = err.message;
+        })
+        .saveAppSettings(payload);
+    }
+
+    function renderDailyHabitsList(habits) {
+      const container = document.getElementById('dailyHabitsList');
+      if (!habits || !habits.length) {
+        container.innerHTML = '<div class="meta-text">No daily habits set yet.</div>';
+        return;
+      }
+      container.innerHTML = habits.map(h => {
+        const badge = h.daysLeft > 0 ? ` • ${h.daysLeft}d left` : '';
+        return `
+          <div style="display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid #21262d;">
+            <span style="font-size:13px;">↻ ${escapeHtml(h.text)} <span class="meta-text">(${h.estMin}m${badge})</span></span>
+            <button type="button" class="secondary mini" onclick="removeDailyHabit('${escapeHtml(h.todoId)}')">×</button>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function createDailyHabit() {
+      const input = document.getElementById('newHabitInput');
+      const mins = document.getElementById('newHabitMins').value;
+      const text = input.value.trim();
+      if (!text) return;
+
+      input.disabled = true;
+      google.script.run
+        .withSuccessHandler(res => {
+          input.disabled = false;
+          input.value = '';
+          renderDailyHabitsList(res.habits || []);
+          runningTodosCache = res.runningTodos || [];
+          renderRunningTodos(runningTodosCache);
+        })
+        .withFailureHandler(err => {
+          input.disabled = false;
+          alert(err.message);
+        })
+        .addDailyHabit(text, mins);
+    }
+
+    function removeDailyHabit(todoId) {
+      google.script.run
+        .withSuccessHandler(res => {
+          renderDailyHabitsList(res.habits || []);
+          runningTodosCache = res.runningTodos || [];
+          renderRunningTodos(runningTodosCache);
+        })
+        .deleteDailyHabit(todoId);
+    }
+
     function loadDashboard() {
       google.script.run
         .withSuccessHandler(data => {
@@ -425,10 +634,10 @@
           updateProjectBadge();
           renderRunningTodos(runningTodosCache);
           renderProjectCards(allCardsCache);
-          scanGmail(true); // Background inbox check on open
+          scanGmail(true);
         })
         .withFailureHandler(err => {
-          document.getElementById('runningTodoList').innerHTML = `<div class="error-msg">${err.message}</div>`;
+          document.getElementById('runningTodoList').innerHTML = `<div class="error-msg">${escapeHtml(err.message)}</div>`;
         })
         .getInitialDashboardData();
     }
@@ -447,97 +656,247 @@
       }
     }
 
-    /* ================= SINGLE-LINE CAPTURE & MORNING BRAIN DUMP ================= */
+    /* ================= SINGLE-LINE CAPTURE & TASK BREAKDOWN ================= */
     document.getElementById('captureInput').addEventListener('keydown', e => {
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
         const val = e.target.value.trim();
         if (!val) return;
-        // Multi-line or multi-clause brain dump routes via AI; single quick task adds immediately
-        const looksLikeDump = val.includes('\n') || (val.match(/,/g) || []).length >= 2;
-        handleCaptureSubmit(looksLikeDump);
+        const looksLikeMultiList = val.includes('\n') || (val.match(/,/g) || []).length >= 2;
+        handleCaptureSubmit(looksLikeMultiList);
       }
     });
 
-function handleCaptureSubmit(useAiDump) {
-   const inputEl = document.getElementById('captureInput');
-   const addBtn = document.getElementById('btnQuickAdd');
-   const sortBtn = document.getElementById('btnSortDump');
-   const text = inputEl.value.trim();
-   const fb = document.getElementById('captureFeedback');
-   const logUl = document.getElementById('dumpLogList');
-   if (!text) return;
+    function handleCaptureSubmit(useBreakDown) {
+      const inputEl = document.getElementById('captureInput');
+      const addBtn = document.getElementById('btnQuickAdd');
+      const breakBtn = document.getElementById('btnBreakDown');
+      const text = inputEl.value.trim();
+      const fb = document.getElementById('captureFeedback');
+      if (!text) return;
 
-   logUl.style.display = 'none';
-   logUl.innerHTML = '';
+      if (!useBreakDown) {
+        inputEl.disabled = true;
+        if (addBtn) addBtn.disabled = true;
+        if (breakBtn) breakBtn.disabled = true;
+        fb.className = 'status-msg';
+        fb.textContent = 'Adding to Running To-Do List...';
 
-   if (!useAiDump) {
-     inputEl.disabled = true;
-     if (addBtn) addBtn.disabled = true;
-     if (sortBtn) sortBtn.disabled = true;
-     fb.className = 'status-msg';
-     fb.textContent = 'Adding to Running To-Do List...';
-     google.script.run
-       .withSuccessHandler(todos => {
-         inputEl.disabled = false;
-         if (addBtn) addBtn.disabled = false;
-         if (sortBtn) sortBtn.disabled = false;
-         inputEl.value = '';
-         runningTodosCache = todos || [];
-         renderRunningTodos(runningTodosCache);
-         fb.textContent = 'Added!';
-         setTimeout(() => { fb.textContent = ''; }, 2000);
-       })
-       .withFailureHandler(err => {
-         inputEl.disabled = false;
-         if (addBtn) addBtn.disabled = false;
-         if (sortBtn) sortBtn.disabled = false;
-         fb.className = 'error-msg';
-         fb.textContent = err.message;
-       })
-       .addRunningTodo(text, '', 15, /\bspanish\b/i.test(text));
-     return;
-   }
+        google.script.run
+          .withSuccessHandler(todos => {
+            inputEl.disabled = false;
+            if (addBtn) addBtn.disabled = false;
+            if (breakBtn) breakBtn.disabled = false;
+            inputEl.value = '';
+            runningTodosCache = todos || [];
+            renderRunningTodos(runningTodosCache);
+            loadAppSettings();
+            fb.textContent = 'Added!';
+            setTimeout(() => { fb.textContent = ''; }, 2000);
+          })
+          .withFailureHandler(err => {
+            inputEl.disabled = false;
+            if (addBtn) addBtn.disabled = false;
+            if (breakBtn) breakBtn.disabled = false;
+            fb.className = 'error-msg';
+            fb.textContent = err.message;
+          })
+          .addRunningTodo(text, '', 15, false);
+        return;
+      }
 
-   inputEl.disabled = true;
-   if (addBtn) addBtn.disabled = true;
-   if (sortBtn) sortBtn.disabled = true;
-   fb.className = 'status-msg';
-   fb.textContent = 'Sorting into Projects & Running To-Do List...';
+      inputEl.disabled = true;
+      if (addBtn) addBtn.disabled = true;
+      if (breakBtn) breakBtn.disabled = true;
+      fb.className = 'status-msg';
+      fb.textContent = 'Breaking down tasks for review...';
 
-   google.script.run
-     .withSuccessHandler(res => {
-       inputEl.disabled = false;
-       if (addBtn) addBtn.disabled = false;
-       if (sortBtn) sortBtn.disabled = false;
-       inputEl.value = '';
+      google.script.run
+        .withSuccessHandler(res => {
+          inputEl.disabled = false;
+          if (addBtn) addBtn.disabled = false;
+          if (breakBtn) breakBtn.disabled = false;
+          fb.textContent = '';
 
-       allCardsCache = res.cards || [];
-       runningTodosCache = res.runningTodos || [];
-       updateProjectBadge();
-       renderRunningTodos(runningTodosCache);
-       renderProjectCards(allCardsCache);
+          breakdownStagingItems = (res.items || []).map((item, idx) => ({
+            uid: 'brk-' + idx + '-' + Date.now(),
+            checked: true,
+            taskName: item.taskName || '',
+            estMin: Number(item.estMin) || 15,
+            destinationId: item.destinationId || 'RUNNING',
+            isDailyHabit: Boolean(item.isDailyHabit),
+            daysLeft: Number(item.daysLeft) || 0
+          }));
+          breakdownStagingProjects = res.projects || allCardsCache || [];
 
-       fb.className = 'status-msg';
-       fb.textContent = res.summary || 'Sorted!';
-       if (res.logLines && res.logLines.length > 0) {
-         logUl.style.display = 'block';
-         res.logLines.forEach(line => {
-           const li = document.createElement('li');
-           li.textContent = line;
-           logUl.appendChild(li);
-         });
-       }
-     })
-     .withFailureHandler(err => {
-       inputEl.disabled = false;
-       if (addBtn) addBtn.disabled = false;
-       if (sortBtn) sortBtn.disabled = false;
-       fb.className = 'error-msg';
-       fb.textContent = err.message;
-     })
-     .processMorningBrainDump(text);
- }
+          if (!breakdownStagingItems.length) {
+            fb.textContent = 'No actionable tasks found in that text.';
+            return;
+          }
+          renderBreakdownReviewList();
+        })
+        .withFailureHandler(err => {
+          inputEl.disabled = false;
+          if (addBtn) addBtn.disabled = false;
+          if (breakBtn) breakBtn.disabled = false;
+          fb.className = 'error-msg';
+          fb.textContent = err.message;
+        })
+        .previewTaskBreakdown(text);
+    }
+
+    function renderBreakdownReviewList() {
+      const card = document.getElementById('breakdownReviewCard');
+      const list = document.getElementById('breakdownReviewList');
+      const title = document.getElementById('breakdownReviewTitle');
+
+      if (!breakdownStagingItems.length) {
+        card.style.display = 'none';
+        return;
+      }
+
+      card.style.display = 'block';
+      title.textContent = `Review Task Breakdown (${breakdownStagingItems.length})`;
+
+      const minuteOptions = [5, 10, 15, 20, 30, 45, 60, 90];
+      const projectOptionsHtml = breakdownStagingProjects.map(p => {
+        const pid = p.projectId || p.id;
+        const pname = p.name || p.title || pid;
+        return `<option value="${escapeHtml(pid)}">${escapeHtml(pname)}</option>`;
+      }).join('');
+
+      list.innerHTML = breakdownStagingItems.map((item, idx) => {
+        const minsList = minuteOptions.includes(item.estMin)
+          ? minuteOptions
+          : [...minuteOptions, item.estMin].sort((a, b) => a - b);
+
+        const minSelectHtml = minsList.map(m =>
+          `<option value="${m}" ${m === item.estMin ? 'selected' : ''}>${m}m</option>`
+        ).join('');
+
+        const habitTag = item.isDailyHabit
+          ? `<span class="meta-text" style="color:#e3b341; white-space:nowrap;">${item.daysLeft > 0 ? `↻ ${item.daysLeft}d` : '↻ Daily'}</span>`
+          : '';
+
+        return `
+          <div style="padding:8px 0; border-bottom:1px solid #21262d;">
+            <div style="display:flex; align-items:center; gap:6px; margin-bottom:6px;">
+              <input type="checkbox" ${item.checked ? 'checked' : ''} onchange="toggleBreakdownItemCheck(${idx}, this.checked)" style="accent-color:#238636;">
+              <input type="text" value="${escapeHtml(item.taskName)}" oninput="updateBreakdownItemField(${idx}, 'taskName', this.value)" style="flex:1; padding:6px 8px; font-size:13px;">
+              ${habitTag}
+              <button type="button" class="secondary mini" onclick="removeBreakdownStagingItem(${idx})" title="Toss item">×</button>
+            </div>
+            <div style="display:flex; gap:6px; padding-left:24px;">
+              <select onchange="updateBreakdownItemField(${idx}, 'estMin', Number(this.value))" style="width:78px; padding:5px 6px; font-size:12px;">
+                ${minSelectHtml}
+              </select>
+              <select id="dest-${item.uid}" onchange="updateBreakdownItemField(${idx}, 'destinationId', this.value)" style="flex:1; padding:5px 6px; font-size:12px;">
+                <option value="RUNNING">Running To-Do List</option>
+                <optgroup label="Projects">
+                  ${projectOptionsHtml}
+                </optgroup>
+              </select>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      breakdownStagingItems.forEach(item => {
+        const sel = document.getElementById('dest-' + item.uid);
+        if (sel) sel.value = item.destinationId || 'RUNNING';
+      });
+
+      updateBreakdownApprovalControls();
+    }
+
+    function updateBreakdownItemField(idx, field, value) {
+      if (breakdownStagingItems[idx]) {
+        breakdownStagingItems[idx][field] = value;
+      }
+    }
+
+    function toggleBreakdownItemCheck(idx, isChecked) {
+      if (breakdownStagingItems[idx]) {
+        breakdownStagingItems[idx].checked = isChecked;
+        updateBreakdownApprovalControls();
+      }
+    }
+
+    function removeBreakdownStagingItem(idx) {
+      breakdownStagingItems.splice(idx, 1);
+      renderBreakdownReviewList();
+    }
+
+    function toggleAllBreakdownItems() {
+      const allChecked = breakdownStagingItems.every(i => i.checked);
+      const nextState = !allChecked;
+      breakdownStagingItems.forEach(i => { i.checked = nextState; });
+      renderBreakdownReviewList();
+    }
+
+    function updateBreakdownApprovalControls() {
+      const selectedCount = breakdownStagingItems.filter(i => i.checked).length;
+      const allChecked = breakdownStagingItems.length > 0 && selectedCount === breakdownStagingItems.length;
+      document.getElementById('btnToggleAllBreakdown').textContent = allChecked ? 'Deselect All' : 'Select All';
+      document.getElementById('btnApproveBreakdown').textContent = `Approve Selected (${selectedCount})`;
+    }
+
+    function discardBreakdownReview() {
+      breakdownStagingItems = [];
+      document.getElementById('breakdownReviewCard').style.display = 'none';
+    }
+
+    function approveSelectedBreakdownItems() {
+      const approved = breakdownStagingItems
+        .filter(i => i.checked && i.taskName.trim())
+        .map(i => ({
+          taskName: i.taskName.trim(),
+          estMin: Number(i.estMin) || 15,
+          destinationId: i.destinationId || 'RUNNING',
+          isDailyHabit: Boolean(i.isDailyHabit),
+          daysLeft: Number(i.daysLeft) || 0
+        }));
+
+      const fb = document.getElementById('captureFeedback');
+      const approveBtn = document.getElementById('btnApproveBreakdown');
+
+      if (!approved.length) {
+        discardBreakdownReview();
+        document.getElementById('captureInput').value = '';
+        fb.className = 'status-msg';
+        fb.textContent = 'No items selected — breakdown discarded.';
+        setTimeout(() => { fb.textContent = ''; }, 2500);
+        return;
+      }
+
+      approveBtn.disabled = true;
+      approveBtn.textContent = 'Saving...';
+
+      google.script.run
+        .withSuccessHandler(res => {
+          approveBtn.disabled = false;
+          discardBreakdownReview();
+          document.getElementById('captureInput').value = '';
+
+          allCardsCache = res.cards || allCardsCache;
+          runningTodosCache = res.runningTodos || runningTodosCache;
+          updateProjectBadge();
+          renderRunningTodos(runningTodosCache);
+          renderProjectCards(allCardsCache);
+          loadAppSettings();
+
+          fb.className = 'status-msg';
+          fb.textContent = res.summary || `Approved ${approved.length} item(s)!`;
+          setTimeout(() => { fb.textContent = ''; }, 3000);
+        })
+        .withFailureHandler(err => {
+          approveBtn.disabled = false;
+          updateBreakdownApprovalControls();
+          fb.className = 'error-msg';
+          fb.textContent = err.message;
+        })
+        .approveBreakdownItems(approved);
+    }
 
     /* ================= UNIVERSAL INLINE 3-SLOT SCHEDULER ================= */
     function openInlineScheduler(hostContainer, title, durationMin, sourceType, parentId, itemId) {
@@ -549,7 +908,7 @@ function handleCaptureSubmit(useAiDump) {
 
       const drawer = document.createElement('div');
       drawer.className = 'slot-drawer';
-      drawer.innerHTML = '<div class="meta-text">Finding 3 open slots (with 10m brain break)...</div>';
+      drawer.innerHTML = `<div class="meta-text">Finding 3 open slots (with ${currentBufferMins}m brain break)...</div>`;
       hostContainer.appendChild(drawer);
 
       google.script.run
@@ -634,7 +993,7 @@ function handleCaptureSubmit(useAiDump) {
           });
         })
         .withFailureHandler(err => {
-          drawer.innerHTML = `<div class="error-msg" style="margin:0;">${err.message}</div>`;
+          drawer.innerHTML = `<div class="error-msg" style="margin:0;">${escapeHtml(err.message)}</div>`;
         })
         .findScheduleSlotsForTask(title, durationMin, sourceType, parentId, itemId);
     }
@@ -650,7 +1009,7 @@ function handleCaptureSubmit(useAiDump) {
       btn.disabled = true;
       btn.textContent = 'Checking Window...';
       banner.style.color = '#79c0ff';
-      banner.textContent = 'Checking live clock, calendar, and 10-minute brain-break buffer...';
+      banner.textContent = `Checking live clock, calendar, and ${currentBufferMins}-minute brain-break buffer...`;
       advice.textContent = '';
       list.innerHTML = '';
       statusEl.textContent = '';
@@ -662,7 +1021,7 @@ function handleCaptureSubmit(useAiDump) {
 
           document.getElementById('focusNowTitle').textContent = res.isWeekend
             ? 'What to Focus On Now (Weekend 30–60m Blocks)'
-            : 'What to Focus On Now (School-Day 15m Bites)';
+            : 'What to Focus On Now (Weekday 15m Bites)';
           banner.style.color = '#79c0ff';
           banner.style.fontWeight = '600';
           banner.textContent = res.statusBanner;
@@ -721,6 +1080,7 @@ function handleCaptureSubmit(useAiDump) {
                   updateProjectBadge();
                   renderRunningTodos(runningTodosCache);
                   renderProjectCards(allCardsCache);
+                  loadAppSettings();
                   card.remove();
                   statusEl.className = 'status-msg';
                   statusEl.textContent = `Completed & removed: "${opt.title}"`;
@@ -784,14 +1144,19 @@ function handleCaptureSubmit(useAiDump) {
             .withSuccessHandler(updated => {
               runningTodosCache = updated || [];
               renderRunningTodos(runningTodosCache);
+              loadAppSettings();
             })
             .completeRunningTodo(t.todoId);
         };
 
         const textSpan = document.createElement('span');
         const pill = document.createElement('span');
-        pill.className = 'cat-pill ' + (t.category || '').split('/')[0].trim();
-        pill.textContent = `${t.category} • ${t.estMin}m${t.isDailyHabit ? ' ↻' : ''}`;
+        const firstWord = (t.category || '').split(/[\s/]+/)[0].trim();
+        pill.className = 'cat-pill ' + firstWord;
+        const habitBadge = t.isDailyHabit
+          ? (t.daysLeft > 0 ? ` ↻ ${t.daysLeft}d left` : ' ↻')
+          : '';
+        pill.textContent = `${t.category} • ${t.estMin}m${habitBadge}`;
         textSpan.appendChild(pill);
         textSpan.appendChild(document.createTextNode(t.text));
 
@@ -825,6 +1190,7 @@ function handleCaptureSubmit(useAiDump) {
             .withSuccessHandler(updated => {
               runningTodosCache = updated || [];
               renderRunningTodos(runningTodosCache);
+              loadAppSettings();
             })
             .deleteRunningTodo(t.todoId);
         };
@@ -1082,7 +1448,7 @@ function handleCaptureSubmit(useAiDump) {
               allCardsCache = updated || [];
               renderProjectCards(allCardsCache);
             })
-            .addProjectChecklistItem(card.projectId, val);
+            .addProjectChecklistItem(card.projectId, val, 15);
         };
         stepSaveBtn.onclick = submitStep;
         stepIn.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); submitStep(); } };
@@ -1128,7 +1494,8 @@ function handleCaptureSubmit(useAiDump) {
             };
 
             const txt = document.createElement('span');
-            txt.textContent = item.text;
+            const minsLabel = item.estMin && item.estMin !== 15 ? ` (${item.estMin}m)` : '';
+            txt.textContent = item.text + minsLabel;
             if (item.scheduledSlot) {
               const sPill = document.createElement('span');
               sPill.className = 'sched-pill';
@@ -1142,7 +1509,7 @@ function handleCaptureSubmit(useAiDump) {
             const schedBtn = document.createElement('button');
             schedBtn.className = 'secondary xs';
             schedBtn.textContent = 'Schedule';
-            schedBtn.onclick = () => openInlineScheduler(row, item.text, 15, 'PROJECT_ITEM', card.projectId, item.id);
+            schedBtn.onclick = () => openInlineScheduler(row, item.text, item.estMin || 15, 'PROJECT_ITEM', card.projectId, item.id);
 
             main.appendChild(label);
             main.appendChild(schedBtn);
@@ -1304,18 +1671,15 @@ function handleCaptureSubmit(useAiDump) {
             const addProjBtn = document.createElement('button');
             addProjBtn.className = 'mini';
             addProjBtn.textContent = '+ Project';
-            addProjBtn.title = 'Add to Project & tag ChiefOfStaff (stays in Gmail inbox, won\'t reappear)';
             addProjBtn.disabled = allCardsCache.length === 0;
 
             const runBtn = document.createElement('button');
             runBtn.className = 'plan-fill mini';
             runBtn.textContent = '+ Running';
-            runBtn.title = 'Add to Running List & tag ChiefOfStaff (stays in Gmail inbox, won\'t reappear)';
 
             const handledBtn = document.createElement('button');
             handledBtn.className = 'secondary mini';
             handledBtn.textContent = 'Handled';
-            handledBtn.title = 'Tag ChiefOfStaff so it stays in Gmail inbox but never reappears here';
 
             const archBtn = document.createElement('button');
             archBtn.className = 'secondary mini';
@@ -1410,7 +1774,7 @@ function handleCaptureSubmit(useAiDump) {
     function requestSlotSuggestions(dateStr, startTime24, durationMin, slotTitle) {
       const statusEl = document.getElementById('agendaStatus');
       statusEl.style.color = '#8b949e';
-      statusEl.textContent = 'Finding options for Plan period...';
+      statusEl.textContent = 'Finding options for selected window...';
 
       google.script.run
         .withSuccessHandler(res => {
