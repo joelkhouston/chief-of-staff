@@ -1,16 +1,50 @@
 /**
- * ProjectManager.gs — Calm "Focus Now" Dispatcher, Task Breakdown Staging,
- * Universal 3-Slot Task Scheduler, Natural-Language Daily Habits & Settings
+ * ProjectManager.js — Multi-User Calm "Focus Now" Dispatcher, Task Breakdown Staging,
+ * Universal 3-Slot Task Scheduler, Natural-Language Daily Habits & User Settings
  */
 
 const SCHOOL_BRIDGE_URL = 'PASTE_BRIDGE_URL_HERE';
 const COS_GMAIL_LABEL = 'ChiefOfStaff';
 const DEFAULT_PROJECTS = [];
 
-/* ================= USER CONFIG & SETTINGS ================= */
+/* ================= PER-USER SPREADSHEET & CONFIG ================= */
+
+function getUserSpreadsheet_() {
+  const props = PropertiesService.getUserProperties();
+  const savedId = props.getProperty('DATA_SHEET_ID');
+  if (savedId) {
+    try {
+      return SpreadsheetApp.openById(savedId);
+    } catch (e) {
+      // Sheet was deleted or inaccessible; fall through to locate or create one
+    }
+  }
+
+  try {
+    const active = SpreadsheetApp.getActiveSpreadsheet();
+    if (active) {
+      props.setProperty('DATA_SHEET_ID', active.getId());
+      return active;
+    }
+  } catch (e) {
+    // Visitors who do not own the host spreadsheet create their own below
+  }
+
+  const ss = SpreadsheetApp.create('Chief of Staff — Data');
+  props.setProperty('DATA_SHEET_ID', ss.getId());
+
+  if (typeof setupHubTabs === 'function') {
+    setupHubTabs(ss);
+  }
+  const defaultSheet = ss.getSheetByName('Sheet1');
+  if (defaultSheet && ss.getSheets().length > 1) {
+    ss.deleteSheet(defaultSheet);
+  }
+  return ss;
+}
 
 function getUserConfig_() {
-  const props = PropertiesService.getScriptProperties();
+  const props = PropertiesService.getUserProperties();
   return {
     timezone: props.getProperty('USER_TIMEZONE') || Session.getScriptTimeZone() || 'America/Bogota',
     cutoffHour: Number(props.getProperty('CUTOFF_HOUR') || 19),
@@ -28,7 +62,7 @@ function formatCutoffLabel_(hour24) {
 }
 
 function getGeminiApiKey_() {
-  const key = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
+  const key = PropertiesService.getUserProperties().getProperty('GEMINI_API_KEY');
   if (!key || !String(key).trim()) {
     throw new Error('No Gemini API key saved yet. Tap the ⚙ icon in the top-right to paste your free Google AI Studio key.');
   }
@@ -56,7 +90,7 @@ function getDailyHabits_() {
 }
 
 function getAppSettings() {
-  const props = PropertiesService.getScriptProperties();
+  const props = PropertiesService.getUserProperties();
   const key = props.getProperty('GEMINI_API_KEY') || '';
   const cfg = getUserConfig_();
 
@@ -73,7 +107,7 @@ function getAppSettings() {
 }
 
 function saveAppSettings(settings) {
-  const props = PropertiesService.getScriptProperties();
+  const props = PropertiesService.getUserProperties();
   if (settings && settings.apiKey && String(settings.apiKey).trim()) {
     props.setProperty('GEMINI_API_KEY', String(settings.apiKey).trim());
   }
@@ -113,7 +147,7 @@ function deleteDailyHabit(todoId) {
 /* ================= SHEET INITIALIZATION ================= */
 
 function ensureProjectsSheet_() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getUserSpreadsheet_();
   let sheet = ss.getSheetByName('Projects');
   const headers = [
     'Project_ID', 'Project_Name', 'Tier', 'Current_Phase',
@@ -141,7 +175,7 @@ function ensureProjectsSheet_() {
 }
 
 function ensureRunningTodosSheet_() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getUserSpreadsheet_();
   let sheet = ss.getSheetByName('Running_Todos');
   const headers = [
     'Todo_ID', 'Text', 'Category', 'Est_Min', 'Is_Daily_Habit',
@@ -228,21 +262,18 @@ function parseRecurringPhrase_(rawText) {
   let isDaily = false;
   let daysLeft = '';
 
-  // Optional leading duration in quick-add (e.g., "15m Spanish practice daily")
   const minMatch = cleanText.match(/^(\d{1,3})\s*(?:m|min|mins|minutes)\b[:\-\s]*/i);
   if (minMatch) {
     estMin = Number(minMatch[1]);
     cleanText = cleanText.slice(minMatch[0].length).trim();
   }
 
-  // Match "...daily for 10 days" or "...every day for 10 days"
   const boundedMatch = cleanText.match(/(?:,|\-|\(|\b)(?:daily|every\s*day|everyday)\s+for\s+(\d+)\s+days?\)?\s*$/i);
   if (boundedMatch) {
     isDaily = true;
     daysLeft = Math.max(1, Number(boundedMatch[1]));
     cleanText = cleanText.slice(0, boundedMatch.index).trim();
   } else {
-    // Match ongoing "...daily" or "...every day"
     const openMatch = cleanText.match(/(?:,|\-|\(|\b)(?:daily|every\s*day|everyday)\)?\s*$/i);
     if (openMatch) {
       isDaily = true;
@@ -1222,7 +1253,7 @@ function scanGmailForActionItems(customQuery) {
 
   const emailDigest = (threads || []).map(t => {
     permalinkMap[t.getId()] = t.getPermalink();
-    return extractThreadDigest_(t, 'Personal Gmail', userEmail);
+    return extractThreadDigest_(t, 'Gmail', userEmail);
   }).join('\n\n---\n\n');
 
   let schoolDigest = '';
@@ -1492,7 +1523,7 @@ function syncCompletedTaskToProjectCard_(taskTitle, projectIdHint) {
 }
 
 function getCompletionAndScheduleContext_() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getUserSpreadsheet_();
   const queueSheet = ss.getSheetByName('Task_Queue');
   const doneTasks = [];
   const scheduledTasks = [];
