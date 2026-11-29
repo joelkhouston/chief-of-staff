@@ -4,7 +4,7 @@
  */
 
 function assignMissingUUIDs() {
-  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Pseudonym_Map');
+  const sheet =getUserSpreadsheet_().getSheetByName('Pseudonym_Map');
   if (!sheet) throw new Error('Missing "Pseudonym_Map" tab.');
 
   const lastRow = sheet.getLastRow();
@@ -32,7 +32,7 @@ function scrubPII(rawText) {
   if (!rawText) return '';
   assignMissingUUIDs();
 
-  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Pseudonym_Map');
+  const sheet = getUserSpreadsheet_().getSheetByName('Pseudonym_Map');
   const lastRow = sheet.getLastRow();
   if (lastRow < 2) return rawText;
 
@@ -58,7 +58,7 @@ function scrubPII(rawText) {
 
 function restorePII(aiText) {
   if (!aiText) return '';
-  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Pseudonym_Map');
+  const sheet = getUserSpreadsheet_().getSheetByName('Pseudonym_Map');
   const lastRow = sheet.getLastRow();
   if (lastRow < 2) return aiText;
 
