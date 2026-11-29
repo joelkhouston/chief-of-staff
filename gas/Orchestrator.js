@@ -1,5 +1,5 @@
 /**
- * Orchestrator.gs — Cross-Device Web App + Desktop Sidebar Orchestrator,
+ * Orchestrator.js — Multi-User Web App + Desktop Sidebar Orchestrator,
  * Structured Gemini Engine, Calendar Writer & Daily Triggers.
  */
 
@@ -28,8 +28,8 @@ function showSidebar() {
   SpreadsheetApp.getUi().showSidebar(html);
 }
 
-function setupHubTabs() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+function setupHubTabs(targetSs) {
+  const ss = targetSs || getUserSpreadsheet_();
 
   const schemas = {
     Task_Queue: [
@@ -54,7 +54,7 @@ function setupHubTabs() {
 }
 
 function getActiveQueue() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getUserSpreadsheet_();
   const sheet = ss.getSheetByName('Task_Queue');
   if (!sheet || sheet.getLastRow() < 2) return [];
 
@@ -74,7 +74,7 @@ function getActiveQueue() {
 }
 
 function markTaskDone(taskId) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getUserSpreadsheet_();
   const sheet = ss.getSheetByName('Task_Queue');
   if (!sheet || sheet.getLastRow() < 2) return false;
 
@@ -148,7 +148,7 @@ function scheduleTaskToCalendar(taskId, dateStr, startTimeStr, durationMin) {
     }
   }
 
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getUserSpreadsheet_();
   const queueSheet = ss.getSheetByName('Task_Queue');
   const data = queueSheet.getDataRange().getValues();
   let rowIndex = -1;
@@ -219,7 +219,7 @@ function runMorningDigest() {
 }
 
 function runEveningShutdown() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getUserSpreadsheet_();
   const queueSheet = ss.getSheetByName('Task_Queue');
   if (!queueSheet || queueSheet.getLastRow() < 2) return;
 
@@ -308,7 +308,7 @@ function callGeminiStructured_(modelId, systemInstruction, userPrompt, responseS
   const parsedBody = JSON.parse(rawBody);
   const estTokens = parsedBody.usageMetadata ? parsedBody.usageMetadata.totalTokenCount : 0;
 
-  const auditSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Audit_Log');
+  const auditSheet = getUserSpreadsheet_().getSheetByName('Audit_Log');
   let verdictLog = status === 200 ? 'OK' : 'ERROR';
 
   if (status !== 200) {
@@ -344,7 +344,7 @@ function getCalendarAgenda(daysAhead) {
   const startWindow = new Date(`${todayStr}T00:00:00${tzOffset}`);
   const endWindow = new Date(startWindow.getTime() + horizon * 86400000);
 
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getUserSpreadsheet_();
   const queueSheet = ss.getSheetByName('Task_Queue');
   const linkedByEventId = {};
   if (queueSheet && queueSheet.getLastRow() > 1) {
