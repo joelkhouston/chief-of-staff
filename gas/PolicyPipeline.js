@@ -33,7 +33,7 @@ function setupPolicyFoldersAndTab() {
     props.setProperty(propKey, folder.getId());
   });
 
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getUserSpreadsheet_();
   let sheet = ss.getSheetByName('Policy_Research');
   if (!sheet) sheet = ss.insertSheet('Policy_Research');
 
