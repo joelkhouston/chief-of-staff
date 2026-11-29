@@ -1,6 +1,6 @@
 /**
- * Charter.gs — Canonical Behavioral Charter & Master System Prompt
- * Combines core cognitive-load guardrails with the user's personal role/priorities
+ * Charter.js — Canonical Behavioral Charter & Master System Prompt
+ * Combines core cognitive-load guardrails with each user's personal role/priorities
  * from Settings (USER_CHARTER) and optional Parameters sheet overrides.
  */
 
@@ -50,7 +50,7 @@ function getSystemCharter() {
     sections.push(`# USER ROLE & ACTIVE PRIORITIES\n${cfg.charter}`);
   }
 
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getUserSpreadsheet_();
   const paramSheet = ss.getSheetByName('Parameters');
   if (paramSheet && paramSheet.getLastRow() >= 2) {
     const rows = paramSheet.getRange(2, 1, paramSheet.getLastRow() - 1, 2).getValues();
