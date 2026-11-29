@@ -14,15 +14,18 @@ function getUserSpreadsheet_() {
   const savedId = props.getProperty('DATA_SHEET_ID');
   if (savedId) {
     try {
-      return SpreadsheetApp.openById(savedId);
+      const existing = SpreadsheetApp.openById(savedId);
+      existing.getName(); // Forces an immediate permission check
+      return existing;
     } catch (e) {
-      // Sheet was deleted or inaccessible; fall through to locate or create one
+      // Saved sheet was deleted or belongs to another user; fall through
     }
   }
 
   try {
     const active = SpreadsheetApp.getActiveSpreadsheet();
     if (active) {
+      active.getName(); // Throws immediately if the visitor lacks access to the host sheet
       props.setProperty('DATA_SHEET_ID', active.getId());
       return active;
     }
