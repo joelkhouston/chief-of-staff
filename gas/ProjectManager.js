@@ -23,7 +23,7 @@ function getUserSpreadsheet_() {
   }
 
   try {
-    const active = SpreadsheetApp.getActiveSpreadsheet();
+    const active = getUserSpreadsheet_();
     if (active) {
       active.getName(); // Throws immediately if the visitor lacks access to the host sheet
       props.setProperty('DATA_SHEET_ID', active.getId());
