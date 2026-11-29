@@ -5,7 +5,11 @@
 
 function assignMissingUUIDs() {
   const sheet =getUserSpreadsheet_().getSheetByName('Pseudonym_Map');
-  if (!sheet) throw new Error('Missing "Pseudonym_Map" tab.');
+  if (!sheet) {
+  sheet = ss.insertSheet('Pseudonym_Map');
+  sheet.getRange(1, 1, 1, 3).setValues([['Original_Text', 'Pseudonym', 'Category']]).setFontWeight('bold');
+  sheet.setFrozenRows(1);
+}
 
   const lastRow = sheet.getLastRow();
   if (lastRow < 2) return;
