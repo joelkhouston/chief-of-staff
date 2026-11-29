@@ -71,7 +71,7 @@ function processPolicyQueue() {
   const notesFolder = DriveApp.getFolderById(notesId);
   const files = queueFolder.getFilesByType(MimeType.PDF);
 
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getUserSpreadsheet_();
   const researchSheet = ss.getSheetByName('Policy_Research');
   let processedCount = 0;
 
@@ -250,7 +250,7 @@ STRICT VERICITE GROUNDING RULES:
     const body = JSON.parse(res.getContentText());
     const tokens = body.usageMetadata ? body.usageMetadata.totalTokenCount : 0;
 
-    const auditSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Audit_Log');
+    const auditSheet = getUserSpreadsheet_().getSheetByName('Audit_Log');
     if (auditSheet) {
       auditSheet.appendRow([
         Utilities.formatDate(new Date(), POLICY_TIMEZONE, 'yyyy-MM-dd HH:mm:ss'),
