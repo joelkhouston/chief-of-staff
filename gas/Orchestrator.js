@@ -31,14 +31,15 @@ function showSidebar() {
 function setupHubTabs(targetSs) {
   const ss = targetSs || getUserSpreadsheet_();
 
-  const schemas = {
+const schemas = {
     Task_Queue: [
       'Task_ID', 'Created_At', 'Title', 'Tier', 'Status',
       'TMT_Bottleneck', 'Two_Min_Start', 'If_Then_Cue',
       'Next_Step_Park', 'Scheduled_Block', 'Calendar_Event_ID'
     ],
     Parameters: ['Parameter_Key', 'Value', 'Notes'],
-    Audit_Log: ['Timestamp', 'Mode', 'Model_ID', 'HTTP_Status', 'Est_Tokens', 'Verdict']
+    Audit_Log: ['Timestamp', 'Mode', 'Model_ID', 'HTTP_Status', 'Est_Tokens', 'Verdict'],
+    Pseudonym_Map: ['Original_Text', 'Pseudonym', 'Category']
   };
 
   Object.entries(schemas).forEach(([tabName, headers]) => {
