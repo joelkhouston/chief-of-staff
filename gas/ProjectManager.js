@@ -1,40 +1,32 @@
 /**
- * ProjectManager.gs — Calm "Focus Now" Dispatcher, Morning Brain Dump,
- * Universal 3-Slot Task Scheduler (10m Buffer), Project Breakdowns & Tagged Gmail Triage
+ * ProjectManager.gs — Calm "Focus Now" Dispatcher, Task Breakdown Staging,
+ * Universal 3-Slot Task Scheduler, Natural-Language Daily Habits & Settings
  */
 
-const PM_TZ = PropertiesService.getScriptProperties().getProperty('USER_TIMEZONE')
-  || Session.getScriptTimeZone()
-  || 'America/Bogota';
-const SCHOOL_BRIDGE_URL = 'PASTE_COJOWA_WEB_APP_URL_HERE?token=YOUR_SECRET_TOKEN';
+const SCHOOL_BRIDGE_URL = 'PASTE_BRIDGE_URL_HERE';
 const COS_GMAIL_LABEL = 'ChiefOfStaff';
+const DEFAULT_PROJECTS = [];
 
-const DEFAULT_PROJECTS = [
-  {
-    projectId: 'PRJ_WAL',
-    name: 'Workload Automation Lab / PD',
-    tier: 'Tier 1B - Consulting/PD',
-    phase: 'Active Sprint',
-    deadline: 'Next César Sync',
-    pacingRule: '15m weekday bites / 45m weekend blocks',
-    notes: 'Consulting prototype and PD workshop curriculum for educators. Break work into 15-minute modular pieces: outlining single slides, testing one script helper, or drafting one facilitator prompt.',
-    checklist: [
-      { id: 'CHK_WAL_1', text: 'Define current phase deliverables in description', done: false, scheduledSlot: '' }
-    ]
-  },
-  {
-    projectId: 'PRJ_COJOWA',
-    name: 'COJOWA Physics / Async Videos',
-    tier: 'Tier 1A - Teaching',
-    phase: 'Weekly Async Content',
-    deadline: 'Fridays 3:30 PM',
-    pacingRule: '15m Plan-period sprints',
-    notes: '4 weekly async physics instructional videos and rubric grading. Break into 15m chunks: script 1 video outline, record 1 video take, or grade 4 lab submissions.',
-    checklist: [
-      { id: 'CHK_COJ_1', text: 'Outline video #1 key equations & example (15m)', done: false, scheduledSlot: '' }
-    ]
-  }
-];
+/* ================= USER CONFIG & SETTINGS ================= */
+
+function getUserConfig_() {
+  const props = PropertiesService.getScriptProperties();
+  return {
+    timezone: props.getProperty('USER_TIMEZONE') || Session.getScriptTimeZone() || 'America/Bogota',
+    cutoffHour: Number(props.getProperty('CUTOFF_HOUR') || 19),
+    bufferMins: Math.max(0, Number(props.getProperty('BUFFER_MINS') ?? 10)),
+    charter: props.getProperty('USER_CHARTER') ||
+      'Prioritize high-impact deep work, protect focus blocks with short brain breaks, and keep daily admin lightweight.'
+  };
+}
+
+function formatCutoffLabel_(hour24) {
+  const h = Number(hour24) || 19;
+  const suffix = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}:00 ${suffix}`;
+}
+
 function getGeminiApiKey_() {
   const key = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
   if (!key || !String(key).trim()) {
@@ -43,29 +35,82 @@ function getGeminiApiKey_() {
   return String(key).trim();
 }
 
+function getDailyHabits_() {
+  const sheet = ensureRunningTodosSheet_();
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return [];
+
+  const values = sheet.getRange(2, 1, lastRow - 1, 10).getValues();
+  const habits = [];
+  values.forEach(r => {
+    const id = String(r[0] || '').trim();
+    const text = String(r[1] || '').trim();
+    const estMin = Number(r[3]) || 15;
+    const isDaily = r[4] === true || String(r[4]).trim().toUpperCase() === 'TRUE';
+    const daysLeft = r[9] !== '' && !isNaN(Number(r[9])) ? Number(r[9]) : 0;
+    if (id && text && isDaily) {
+      habits.push({ todoId: id, text: text, estMin: estMin, daysLeft: daysLeft });
+    }
+  });
+  return habits;
+}
+
 function getAppSettings() {
   const props = PropertiesService.getScriptProperties();
   const key = props.getProperty('GEMINI_API_KEY') || '';
+  const cfg = getUserConfig_();
+
   return {
     hasKey: Boolean(key),
     maskedKey: key ? '••••••••' + key.slice(-4) : '',
-    timezone: props.getProperty('USER_TIMEZONE') || Session.getScriptTimeZone() || 'America/Bogota'
+    timezone: cfg.timezone,
+    cutoffHour: cfg.cutoffHour,
+    cutoffLabel: formatCutoffLabel_(cfg.cutoffHour),
+    bufferMins: cfg.bufferMins,
+    charter: cfg.charter,
+    dailyHabits: getDailyHabits_()
   };
 }
 
-function saveAppSettings(apiKey, timezone) {
+function saveAppSettings(settings) {
   const props = PropertiesService.getScriptProperties();
-  const cleanKey = String(apiKey || '').trim();
-  const cleanTz = String(timezone || '').trim();
-
-  if (cleanKey) {
-    props.setProperty('GEMINI_API_KEY', cleanKey);
+  if (settings && settings.apiKey && String(settings.apiKey).trim()) {
+    props.setProperty('GEMINI_API_KEY', String(settings.apiKey).trim());
   }
-  if (cleanTz) {
-    props.setProperty('USER_TIMEZONE', cleanTz);
+  if (settings && settings.timezone && String(settings.timezone).trim()) {
+    props.setProperty('USER_TIMEZONE', String(settings.timezone).trim());
+  }
+  if (settings && settings.cutoffHour !== undefined && settings.cutoffHour !== '') {
+    props.setProperty('CUTOFF_HOUR', String(Number(settings.cutoffHour)));
+  }
+  if (settings && settings.bufferMins !== undefined && settings.bufferMins !== '') {
+    props.setProperty('BUFFER_MINS', String(Math.max(0, Number(settings.bufferMins))));
+  }
+  if (settings && settings.charter !== undefined) {
+    props.setProperty('USER_CHARTER', String(settings.charter).trim());
   }
   return getAppSettings();
 }
+
+function addDailyHabit(text, estMin) {
+  const cleanText = String(text || '').trim();
+  if (!cleanText) throw new Error('Enter a habit name first.');
+  addRunningTodo(cleanText, 'Daily Habit', Number(estMin) || 15, true);
+  return {
+    habits: getDailyHabits_(),
+    runningTodos: getRunningTodos()
+  };
+}
+
+function deleteDailyHabit(todoId) {
+  deleteRunningTodo(todoId);
+  return {
+    habits: getDailyHabits_(),
+    runningTodos: getRunningTodos()
+  };
+}
+
+/* ================= SHEET INITIALIZATION ================= */
 
 function ensureProjectsSheet_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -80,12 +125,15 @@ function ensureProjectsSheet_() {
     sheet.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold');
     sheet.setFrozenRows(1);
 
-    const nowStr = Utilities.formatDate(new Date(), PM_TZ, 'yyyy-MM-dd HH:mm');
-    const rows = DEFAULT_PROJECTS.map(p => [
-      p.projectId, p.name, p.tier, p.phase, p.deadline,
-      p.pacingRule, p.notes, JSON.stringify(p.checklist), nowStr, 'Active'
-    ]);
-    sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+    if (DEFAULT_PROJECTS.length > 0) {
+      const tz = getUserConfig_().timezone;
+      const nowStr = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd HH:mm');
+      const rows = DEFAULT_PROJECTS.map(p => [
+        p.projectId, p.name, p.tier, p.phase, p.deadline,
+        p.pacingRule, p.notes, JSON.stringify(p.checklist), nowStr, 'Active'
+      ]);
+      sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+    }
   } else if (sheet.getLastColumn() < 10) {
     sheet.getRange(1, 10).setValue('Status').setFontWeight('bold');
   }
@@ -96,28 +144,21 @@ function ensureRunningTodosSheet_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let sheet = ss.getSheetByName('Running_Todos');
   const headers = [
-    'Todo_ID', 'Text', 'Category', 'Est_Min', 'Is_Daily_Habit', 'Done', 'Completed_Date', 'Created_At', 'Scheduled_Slot'
+    'Todo_ID', 'Text', 'Category', 'Est_Min', 'Is_Daily_Habit',
+    'Done', 'Completed_Date', 'Created_At', 'Scheduled_Slot', 'Days_Left'
   ];
 
   if (!sheet) {
     sheet = ss.insertSheet('Running_Todos');
     sheet.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold');
     sheet.setFrozenRows(1);
-
-    const nowStr = Utilities.formatDate(new Date(), PM_TZ, 'yyyy-MM-dd HH:mm');
-    sheet.appendRow([
-      'RTD_' + Utilities.getUuid().slice(0, 6).toUpperCase(),
-      '15m Spanish practice (listening, reading, or vocab)',
-      'Spanish',
-      15,
-      true,
-      false,
-      '',
-      nowStr,
-      ''
-    ]);
-  } else if (sheet.getLastColumn() < 9) {
-    sheet.getRange(1, 9).setValue('Scheduled_Slot').setFontWeight('bold');
+  } else {
+    if (sheet.getLastColumn() < 9) {
+      sheet.getRange(1, 9).setValue('Scheduled_Slot').setFontWeight('bold');
+    }
+    if (sheet.getLastColumn() < 10) {
+      sheet.getRange(1, 10).setValue('Days_Left').setFontWeight('bold');
+    }
   }
   return sheet;
 }
@@ -172,13 +213,59 @@ function getProjectCards() {
   return readProjectCards_(true);
 }
 
+function getInitialDashboardData() {
+  return {
+    cards: readProjectCards_(true),
+    runningTodos: getRunningTodos()
+  };
+}
+
+/* ================= NATURAL-LANGUAGE RECURRING HABITS & RUNNING LIST ================= */
+
+function parseRecurringPhrase_(rawText) {
+  let cleanText = String(rawText || '').trim();
+  let estMin = null;
+  let isDaily = false;
+  let daysLeft = '';
+
+  // Optional leading duration in quick-add (e.g., "15m Spanish practice daily")
+  const minMatch = cleanText.match(/^(\d{1,3})\s*(?:m|min|mins|minutes)\b[:\-\s]*/i);
+  if (minMatch) {
+    estMin = Number(minMatch[1]);
+    cleanText = cleanText.slice(minMatch[0].length).trim();
+  }
+
+  // Match "...daily for 10 days" or "...every day for 10 days"
+  const boundedMatch = cleanText.match(/(?:,|\-|\(|\b)(?:daily|every\s*day|everyday)\s+for\s+(\d+)\s+days?\)?\s*$/i);
+  if (boundedMatch) {
+    isDaily = true;
+    daysLeft = Math.max(1, Number(boundedMatch[1]));
+    cleanText = cleanText.slice(0, boundedMatch.index).trim();
+  } else {
+    // Match ongoing "...daily" or "...every day"
+    const openMatch = cleanText.match(/(?:,|\-|\(|\b)(?:daily|every\s*day|everyday)\)?\s*$/i);
+    if (openMatch) {
+      isDaily = true;
+      cleanText = cleanText.slice(0, openMatch.index).trim();
+    }
+  }
+
+  return {
+    text: cleanText || String(rawText || '').trim(),
+    estMin: estMin,
+    isDaily: isDaily,
+    daysLeft: daysLeft
+  };
+}
+
 function getRunningTodos() {
   const sheet = ensureRunningTodosSheet_();
   const lastRow = sheet.getLastRow();
   if (lastRow < 2) return [];
 
-  const todayStr = Utilities.formatDate(new Date(), PM_TZ, 'yyyy-MM-dd');
-  const values = sheet.getRange(2, 1, lastRow - 1, 9).getValues();
+  const tz = getUserConfig_().timezone;
+  const todayStr = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
+  const values = sheet.getRange(2, 1, lastRow - 1, 10).getValues();
   const activeTodos = [];
 
   values.forEach((r, idx) => {
@@ -191,9 +278,10 @@ function getRunningTodos() {
     const isDaily = r[4] === true || String(r[4]).trim().toUpperCase() === 'TRUE';
     let isDone = r[5] === true || String(r[5]).trim().toUpperCase() === 'TRUE';
     const completedDate = r[6] instanceof Date
-      ? Utilities.formatDate(r[6], PM_TZ, 'yyyy-MM-dd')
+      ? Utilities.formatDate(r[6], tz, 'yyyy-MM-dd')
       : String(r[6] || '').trim();
     const scheduledSlot = String(r[8] || '').trim();
+    const daysLeft = r[9] !== '' && !isNaN(Number(r[9])) ? Number(r[9]) : null;
 
     if (isDaily && isDone && completedDate !== todayStr) {
       isDone = false;
@@ -208,6 +296,7 @@ function getRunningTodos() {
         category: category,
         estMin: estMin,
         isDailyHabit: isDaily,
+        daysLeft: daysLeft,
         scheduledSlot: scheduledSlot
       });
     }
@@ -216,43 +305,26 @@ function getRunningTodos() {
   return activeTodos;
 }
 
-function completeRunningTodo(todoId) {
-  const sheet = ensureRunningTodosSheet_();
-  const lastRow = sheet.getLastRow();
-  if (lastRow < 2) return [];
-
-  const todayStr = Utilities.formatDate(new Date(), PM_TZ, 'yyyy-MM-dd');
-  const data = sheet.getRange(2, 1, lastRow - 1, 9).getValues();
-
-  for (let i = 0; i < data.length; i++) {
-    if (String(data[i][0]) === String(todoId)) {
-      sheet.getRange(i + 2, 6).setValue(true);
-      sheet.getRange(i + 2, 7).setNumberFormat('@').setValue(todayStr);
-      sheet.getRange(i + 2, 9).setValue('');
-      break;
-    }
-  }
-  return getRunningTodos();
-}
-function getInitialDashboardData() {
-  return {
-    cards: readProjectCards_(true),
-    runningTodos: getRunningTodos()
-  };
-}
-
-function addRunningTodo(text, category, estMin, isDailyHabit) {
-  const cleanText = String(text || '').trim();
-  if (!cleanText) return getRunningTodos();
+function addRunningTodo(text, category, estMin, isDailyHabit, explicitDaysLeft) {
+  const parsed = parseRecurringPhrase_(text);
+  if (!parsed.text) return getRunningTodos();
 
   const sheet = ensureRunningTodosSheet_();
-  const nowStr = Utilities.formatDate(new Date(), PM_TZ, 'yyyy-MM-dd HH:mm');
+  const tz = getUserConfig_().timezone;
+  const nowStr = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd HH:mm');
   const id = 'RTD_' + Utilities.getUuid().slice(0, 6).toUpperCase();
-  const cleanCat = String(category || (/\bspanish\b/i.test(cleanText) ? 'Spanish' : 'Quick / Admin')).trim();
-  const mins = Math.max(5, Math.min(90, Number(estMin) || 15));
-  const daily = Boolean(isDailyHabit) || /\bspanish\b/i.test(cleanCat);
 
-  sheet.appendRow([id, cleanText, cleanCat, mins, daily, false, '', nowStr, '']);
+  const daily = Boolean(isDailyHabit) || parsed.isDaily;
+  const defaultCat = /\bspanish\b/i.test(parsed.text)
+    ? 'Spanish'
+    : (daily ? 'Daily Habit' : 'Quick / Admin');
+  const cleanCat = String(category || defaultCat).trim();
+  const mins = Math.max(5, Math.min(90, Number(parsed.estMin || estMin) || 15));
+  const daysVal = explicitDaysLeft !== undefined && explicitDaysLeft !== '' && Number(explicitDaysLeft) > 0
+    ? Number(explicitDaysLeft)
+    : (parsed.daysLeft !== '' ? parsed.daysLeft : '');
+
+  sheet.appendRow([id, parsed.text, cleanCat, mins, daily, false, '', nowStr, '', daysVal]);
   return getRunningTodos();
 }
 
@@ -261,14 +333,27 @@ function completeRunningTodo(todoId) {
   const lastRow = sheet.getLastRow();
   if (lastRow < 2) return [];
 
-  const todayStr = Utilities.formatDate(new Date(), PM_TZ, 'yyyy-MM-dd');
-  const data = sheet.getRange(2, 1, lastRow - 1, 9).getValues();
+  const tz = getUserConfig_().timezone;
+  const todayStr = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
+  const data = sheet.getRange(2, 1, lastRow - 1, 10).getValues();
 
   for (let i = 0; i < data.length; i++) {
     if (String(data[i][0]) === String(todoId)) {
-      sheet.getRange(i + 2, 6).setValue(true);
-      sheet.getRange(i + 2, 7).setValue(todayStr);
-      sheet.getRange(i + 2, 9).setValue('');
+      const rowNum = i + 2;
+      const isDaily = data[i][4] === true || String(data[i][4]).trim().toUpperCase() === 'TRUE';
+      const rawDays = data[i][9];
+
+      if (isDaily && rawDays !== '' && !isNaN(Number(rawDays))) {
+        const remaining = Number(rawDays) - 1;
+        sheet.getRange(rowNum, 10).setValue(remaining > 0 ? remaining : 0);
+        if (remaining <= 0) {
+          sheet.getRange(rowNum, 5).setValue(false);
+        }
+      }
+
+      sheet.getRange(rowNum, 6).setValue(true);
+      sheet.getRange(rowNum, 7).setNumberFormat('@').setValue(todayStr);
+      sheet.getRange(rowNum, 9).setValue('');
       break;
     }
   }
@@ -290,92 +375,120 @@ function deleteRunningTodo(todoId) {
   return getRunningTodos();
 }
 
-/* ================= MORNING BRAIN DUMP ================= */
+/* ================= TASK BREAKDOWN STAGING & APPROVAL ================= */
 
-function processMorningBrainDump(rawDumpText) {
-  const input = String(rawDumpText || '').trim();
-  if (!input) {
-    throw new Error('Write down what you need to get done today first.');
+function previewTaskBreakdown(rawText) {
+  const cleanText = String(rawText || '').trim();
+  if (!cleanText) {
+    throw new Error('Write down what you want to break down first.');
   }
 
   const cards = readProjectCards_(true);
-  const nowStr = Utilities.formatDate(new Date(), PM_TZ, 'EEEE, MMM d, yyyy h:mm a');
-  const dayOfWeek = Number(Utilities.formatDate(new Date(), PM_TZ, 'u'));
-  const isWeekend = (dayOfWeek === 6 || dayOfWeek === 7);
+  const projectListText = cards.length > 0
+    ? cards.map(c => `- [${c.projectId}] ${c.name} (${c.tier}) | Guide: ${c.notes || '(none)'}`).join('\n')
+    : '(No active projects yet — assign all items to "RUNNING")';
 
-  const portfolioCtx = cards.length > 0
-    ? cards.map(c => `PROJECT [${c.projectId}]: ${c.name} (${c.tier}) | Deadline: ${c.deadline}\n  Description/Breakdown Guide: ${c.notes || '(none)'}`).join('\n')
-    : '(No active projects yet)';
+  const scrubbed = typeof scrubPII === 'function' ? scrubPII(cleanText) : cleanText;
 
-  const scrubbed = typeof scrubPII === 'function' ? scrubPII(input) : input;
-
-  const prompt = `Current Time: ${nowStr} (${isWeekend ? 'Weekend — 30-60m blocks available' : 'School Day — 15m micro-chunks preferred'}).
-Joel just wrote his brain dump of tasks to tackle.
-Parse every distinct task/thought and route each one cleanly:
-1. If an item belongs to an existing ACTIVE PROJECT below, set "destination": "PROJECT" and provide the matching "project_id". If big, break it into 15-minute bite-sized steps using the project's Description/Breakdown Guide.
-2. Otherwise (standalone tasks, quick 5-15m errands, teaching one-offs, Spanish practice, personal admin), set "destination": "RUNNING_TODO" and assign the apparent "category" ("Teaching", "Spanish", "Consulting/PD", "Personal", or "Quick / Admin"), realistic "est_min" (5, 15, 30, 45, or 60), and "is_daily_habit" (true only for repeatable daily habits like Spanish practice).
+  const prompt = `Break down the user's raw notes/tasks into discrete, clearly worded actionable items for review.
+RULES:
+1. Split multi-part thoughts or big tasks into concrete, bite-sized steps (15m to 60m).
+2. Assign "destinationId" to a matching active project ID ONLY if the task clearly advances that project; otherwise set "destinationId" to "RUNNING".
+3. Estimate realistic minutes ("estMin": 5, 10, 15, 20, 30, 45, 60, or 90).
+4. If an item includes "daily" or "every day", set "isDailyHabit" to true (and "daysLeft" to N if it says "for N days", otherwise 0).
 
 ACTIVE PROJECTS:
-${portfolioCtx}
+${projectListText}
 
-BRAIN DUMP:
+RAW NOTES:
 ${scrubbed}`;
 
   const schema = {
     type: 'OBJECT',
     properties: {
-      summary: { type: 'STRING' },
-      routed_items: {
+      items: {
         type: 'ARRAY',
         items: {
           type: 'OBJECT',
           properties: {
-            destination: { type: 'STRING', enum: ['PROJECT', 'RUNNING_TODO'] },
-            project_id: { type: 'STRING', nullable: true },
-            text: { type: 'STRING' },
-            category: { type: 'STRING', enum: ['Teaching', 'Spanish', 'Consulting/PD', 'Personal', 'Quick / Admin'] },
-            est_min: { type: 'INTEGER' },
-            is_daily_habit: { type: 'BOOLEAN' }
+            taskName: { type: 'STRING' },
+            estMin: { type: 'INTEGER' },
+            destinationId: { type: 'STRING' },
+            isDailyHabit: { type: 'BOOLEAN' },
+            daysLeft: { type: 'INTEGER' }
           },
-          required: ['destination', 'text', 'category', 'est_min', 'is_daily_habit']
+          required: ['taskName', 'estMin', 'destinationId', 'isDailyHabit', 'daysLeft']
         }
       }
     },
-    required: ['summary', 'routed_items']
+    required: ['items']
   };
 
-  const parsed = callGeminiStructured_(
+  const result = callGeminiStructured_(
     'gemini-3.8-flash',
     getSystemCharter(),
     prompt,
     schema,
-    'morning_brain_dump'
+    'task_breakdown_preview'
   );
 
   const restore = txt => (txt && typeof restorePII === 'function' ? restorePII(txt) : txt);
-  const validProjectIds = new Set(cards.map(c => c.projectId));
-  const projectMap = {};
-  cards.forEach(c => { projectMap[c.projectId] = c.name; });
+  const validProjectIds = new Set(cards.map(c => String(c.projectId)));
 
-  const logLines = [];
-  (parsed.routed_items || []).forEach(it => {
-    const cleanText = restore(it.text).trim();
-    if (!cleanText) return;
+  const items = (result.items || []).map(raw => {
+    const restoredName = restore(raw.taskName);
+    const parsed = parseRecurringPhrase_(restoredName);
+    const dest = validProjectIds.has(String(raw.destinationId)) ? String(raw.destinationId) : 'RUNNING';
+    return {
+      taskName: parsed.text,
+      estMin: parsed.estMin || Number(raw.estMin) || 15,
+      destinationId: dest,
+      isDailyHabit: Boolean(raw.isDailyHabit) || parsed.isDaily,
+      daysLeft: parsed.daysLeft !== '' ? Number(parsed.daysLeft) : (Number(raw.daysLeft) || 0)
+    };
+  });
 
-    if (it.destination === 'PROJECT' && it.project_id && validProjectIds.has(String(it.project_id))) {
-      addProjectChecklistItem(String(it.project_id), cleanText);
-      logLines.push(`→ [${projectMap[it.project_id]}] ${cleanText}`);
+  return {
+    items: items,
+    projects: cards.map(c => ({ projectId: c.projectId, name: c.name }))
+  };
+}
+
+function approveBreakdownItems(approvedItems) {
+  if (!Array.isArray(approvedItems) || approvedItems.length === 0) {
+    return {
+      cards: readProjectCards_(true),
+      runningTodos: getRunningTodos(),
+      summary: 'No items approved.'
+    };
+  }
+
+  let runningCount = 0;
+  let projectCount = 0;
+
+  approvedItems.forEach(item => {
+    const parsed = parseRecurringPhrase_(item.taskName);
+    const finalName = parsed.text;
+    if (!finalName) return;
+
+    const finalMins = Math.max(5, Math.min(90, Number(item.estMin) || parsed.estMin || 15));
+    const isDaily = Boolean(item.isDailyHabit) || parsed.isDaily;
+    const daysLeft = parsed.daysLeft !== '' ? Number(parsed.daysLeft) : (Number(item.daysLeft) || 0);
+    const dest = String(item.destinationId || 'RUNNING').trim();
+
+    if (dest === 'RUNNING') {
+      addRunningTodo(finalName, '', finalMins, isDaily, isDaily && daysLeft > 0 ? daysLeft : '');
+      runningCount++;
     } else {
-      addRunningTodo(cleanText, it.category, it.est_min || 15, Boolean(it.is_daily_habit));
-      logLines.push(`→ [${it.category} • ${it.est_min || 15}m] ${cleanText}`);
+      addProjectChecklistItem(dest, finalName, finalMins);
+      projectCount++;
     }
   });
 
   return {
-    summary: restore(parsed.summary),
-    logLines: logLines,
     cards: readProjectCards_(true),
-    runningTodos: getRunningTodos()
+    runningTodos: getRunningTodos(),
+    summary: `Approved ${runningCount + projectCount} item(s) (${runningCount} to Running List, ${projectCount} to Projects).`
   };
 }
 
@@ -421,23 +534,28 @@ function getVisibleBusyAndPlanEvents_(startDate, endDate) {
 }
 
 function whatDoIDoNow() {
+  const cfg = getUserConfig_();
+  const tz = cfg.timezone;
+  const cutoffHour = cfg.cutoffHour;
+  const cutoffLabel = formatCutoffLabel_(cutoffHour);
+  const BUFFER_MIN = cfg.bufferMins;
+
   const now = new Date();
-  const dateStr = Utilities.formatDate(now, PM_TZ, 'yyyy-MM-dd');
-  const tzOffset = Utilities.formatDate(now, PM_TZ, 'XXX');
-  const dayCutoff = new Date(`${dateStr}T19:00:00${tzOffset}`);
+  const dateStr = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
+  const tzOffset = Utilities.formatDate(now, tz, 'XXX');
+  const dayCutoff = new Date(`${dateStr}T${String(cutoffHour).padStart(2, '0')}:00:00${tzOffset}`);
 
   if (now >= dayCutoff) {
-    throw new Error('It is past your 7:00 PM cutoff — protect your evening recharge and pick back up tomorrow!');
+    throw new Error(`It is past your ${cutoffLabel} cutoff — protect your evening recharge and pick back up tomorrow!`);
   }
 
-  const dayOfWeek = Number(Utilities.formatDate(now, PM_TZ, 'u'));
+  const dayOfWeek = Number(Utilities.formatDate(now, tz, 'u'));
   const isWeekend = (dayOfWeek === 6 || dayOfWeek === 7);
   const { busyBlocks } = getVisibleBusyAndPlanEvents_(now, dayCutoff);
 
-  const BUFFER_MIN = 10;
   let windowStart = new Date(now.getTime());
   let windowEnd = dayCutoff;
-  let nextCommitmentLabel = '7:00 PM cutoff';
+  let nextCommitmentLabel = `${cutoffLabel} cutoff`;
   let statusBanner = '';
 
   const currentBusy = busyBlocks.find(b => b.start <= now && b.end > now);
@@ -446,9 +564,9 @@ function whatDoIDoNow() {
     const following = busyBlocks.find(b => b.start >= currentBusy.end);
     if (following) {
       windowEnd = new Date(following.start.getTime() - BUFFER_MIN * 60000);
-      nextCommitmentLabel = `${following.title} at ${Utilities.formatDate(following.start, PM_TZ, 'h:mm a')}`;
+      nextCommitmentLabel = `${following.title} at ${Utilities.formatDate(following.start, tz, 'h:mm a')}`;
     }
-    statusBanner = `In "${currentBusy.title}" until ${Utilities.formatDate(currentBusy.end, PM_TZ, 'h:mm a')}. After a 10m brain break, your next window is ${Utilities.formatDate(windowStart, PM_TZ, 'h:mm a')} – ${Utilities.formatDate(windowEnd, PM_TZ, 'h:mm a')}.`;
+    statusBanner = `In "${currentBusy.title}" until ${Utilities.formatDate(currentBusy.end, tz, 'h:mm a')}. After a ${BUFFER_MIN}m brain break, your next window is ${Utilities.formatDate(windowStart, tz, 'h:mm a')} – ${Utilities.formatDate(windowEnd, tz, 'h:mm a')}.`;
   } else {
     const nextBusy = busyBlocks.find(b => b.start > now);
     if (nextBusy) {
@@ -458,24 +576,24 @@ function whatDoIDoNow() {
         const afterNext = busyBlocks.find(b => b.start >= nextBusy.end);
         if (afterNext) {
           windowEnd = new Date(afterNext.start.getTime() - BUFFER_MIN * 60000);
-          nextCommitmentLabel = `${afterNext.title} at ${Utilities.formatDate(afterNext.start, PM_TZ, 'h:mm a')}`;
+          nextCommitmentLabel = `${afterNext.title} at ${Utilities.formatDate(afterNext.start, tz, 'h:mm a')}`;
         }
-        statusBanner = `"${nextBusy.title}" starts in ${rawMins}m — take a 10m brain break first. Next window: ${Utilities.formatDate(windowStart, PM_TZ, 'h:mm a')} – ${Utilities.formatDate(windowEnd, PM_TZ, 'h:mm a')} (10m buffer before ${nextCommitmentLabel}).`;
+        statusBanner = `"${nextBusy.title}" starts in ${rawMins}m — take a ${BUFFER_MIN}m brain break first. Next window: ${Utilities.formatDate(windowStart, tz, 'h:mm a')} – ${Utilities.formatDate(windowEnd, tz, 'h:mm a')} (${BUFFER_MIN}m buffer before ${nextCommitmentLabel}).`;
       } else {
         windowEnd = new Date(nextBusy.start.getTime() - BUFFER_MIN * 60000);
-        nextCommitmentLabel = `${nextBusy.title} at ${Utilities.formatDate(nextBusy.start, PM_TZ, 'h:mm a')}`;
+        nextCommitmentLabel = `${nextBusy.title} at ${Utilities.formatDate(nextBusy.start, tz, 'h:mm a')}`;
         const usable = Math.max(5, Math.floor((windowEnd.getTime() - windowStart.getTime()) / 60000));
-        statusBanner = `${usable} usable mins right now (${Utilities.formatDate(windowStart, PM_TZ, 'h:mm a')} – ${Utilities.formatDate(windowEnd, PM_TZ, 'h:mm a')}, with a 10m brain break before ${nextCommitmentLabel}).`;
+        statusBanner = `${usable} usable mins right now (${Utilities.formatDate(windowStart, tz, 'h:mm a')} – ${Utilities.formatDate(windowEnd, tz, 'h:mm a')}, with a ${BUFFER_MIN}m brain break before ${nextCommitmentLabel}).`;
       }
     } else {
       const usable = Math.max(5, Math.floor((dayCutoff.getTime() - now.getTime()) / 60000));
-      statusBanner = `${usable} usable mins open until your 7:00 PM cutoff.`;
+      statusBanner = `${usable} usable mins open until your ${cutoffLabel} cutoff.`;
     }
   }
 
   const usableMinutes = Math.max(5, Math.floor((windowEnd.getTime() - windowStart.getTime()) / 60000));
   if (windowStart >= dayCutoff || usableMinutes < 5) {
-    throw new Error('No usable windows left before your 7:00 PM cutoff today.');
+    throw new Error(`No usable windows left before your ${cutoffLabel} cutoff today.`);
   }
 
   const cards = readProjectCards_(true);
@@ -486,7 +604,7 @@ function whatDoIDoNow() {
   }
 
   const projectsText = cards.map(c => {
-    const items = (c.checklist || []).map(i => `  - [ITEM_ID: ${i.id}] ${i.text}`).join('\n') || '  (No specific items — use Project Description to propose a next step)';
+    const items = (c.checklist || []).map(i => `  - [ITEM_ID: ${i.id}] (${i.estMin || 15}m) ${i.text}`).join('\n') || '  (No specific items — use Project Description to propose a next step)';
     return `PROJECT [PROJ_ID: ${c.projectId}]: ${c.name} | Tier: ${c.tier} | Deadline: ${c.deadline}
   Description/Breakdown Guide: ${c.notes || '(none)'}
   Open Items:\n${items}`;
@@ -498,10 +616,10 @@ function whatDoIDoNow() {
 
   const modeGuidance = isWeekend
     ? `TODAY IS A WEEKEND: Prefer 30 to 60 minute deep-work chunks (as long as duration_min <= ${usableMinutes}), while still offering a 15m option if available.`
-    : `TODAY IS A SCHOOL DAY: Prefer 15-minute micro-chunks (15m, or 30m max if window is wide) so Joel can chip away steadily between classes. Use a project's Description/Breakdown Guide to frame a concrete 15-minute bite of larger items.`;
+    : `TODAY IS A WEEKDAY: Prefer 15-minute micro-chunks (15m, or 30m max if window is wide) so the user can chip away steadily. Use a project's Description/Breakdown Guide to frame a concrete 15-minute bite of larger items.`;
 
-  const prompt = `Joel just clicked "What Do I Do Now?".
-TIME WINDOW AVAILABLE: ${usableMinutes} usable minutes (${Utilities.formatDate(windowStart, PM_TZ, 'h:mm a')} – ${Utilities.formatDate(windowEnd, PM_TZ, 'h:mm a')}, includes a 10m brain break before ${nextCommitmentLabel}).
+  const prompt = `The user just clicked "What Do I Do Now?".
+TIME WINDOW AVAILABLE: ${usableMinutes} usable minutes (${Utilities.formatDate(windowStart, tz, 'h:mm a')} – ${Utilities.formatDate(windowEnd, tz, 'h:mm a')}, includes a ${BUFFER_MIN}m brain break before ${nextCommitmentLabel}).
 ${modeGuidance}
 
 ACTIVE PROJECTS & DESCRIPTIONS:
@@ -513,7 +631,7 @@ ${runningText}
 INSTRUCTIONS:
 Return 3 to 4 concrete options that strictly fit inside ${usableMinutes} minutes (every option's "duration_min" MUST be <= ${usableMinutes}).
 1. Option #1 MUST be the highest-priority or closest-deadline task that fits this window.
-2. Include variety across the remaining options so Joel can choose based on his energy (e.g., another high-leverage project bite, his repeatable 15m Spanish practice if listed and >= 15m available, or a quick 5–15m Running To-Do item).
+2. Include variety across the remaining options so the user can choose based on energy (e.g., another high-leverage project bite, a daily habit if listed and >= its duration is available, or a quick 5–15m Running To-Do item).
 3. Link each option cleanly to its source:
    - Project checklist item: "source_type": "PROJECT_ITEM", "parent_id": PROJ_ID, "item_id": ITEM_ID.
    - Sliced from Project without specific item ID: "source_type": "PROJECT_NEXT", "parent_id": PROJ_ID, "item_id": "".
@@ -559,7 +677,7 @@ Return 3 to 4 concrete options that strictly fit inside ${usableMinutes} minutes
   );
 
   const restore = txt => (txt && typeof restorePII === 'function' ? restorePII(txt) : txt);
-  const start24 = Utilities.formatDate(windowStart, PM_TZ, 'HH:mm');
+  const start24 = Utilities.formatDate(windowStart, tz, 'HH:mm');
 
   const options = (aiRes.options || []).map(opt => ({
     rank: opt.rank,
@@ -597,16 +715,18 @@ function completeRecommendedOption(sourceType, parentId, itemId) {
 
 /* ================= UNIVERSAL 3-SLOT TASK SCHEDULER ================= */
 
-/**
- * Finds 3 open calendar slots across today + next 3 days with a 10-minute brain-break buffer.
- */
 function findScheduleSlotsForTask(title, requestedMin, sourceType, parentId, itemId) {
+  const cfg = getUserConfig_();
+  const tz = cfg.timezone;
+  const cutoffHour = cfg.cutoffHour;
+  const cutoffLabel = formatCutoffLabel_(cutoffHour);
+  const BUFFER_MS = cfg.bufferMins * 60000;
+  const STEP_MS = 15 * 60000;
+
   const now = new Date();
-  const dayOfWeek = Number(Utilities.formatDate(now, PM_TZ, 'u'));
+  const dayOfWeek = Number(Utilities.formatDate(now, tz, 'u'));
   const isWeekendNow = (dayOfWeek === 6 || dayOfWeek === 7);
   const durationMin = Math.max(10, Math.min(90, Number(requestedMin) || (isWeekendNow ? 45 : 15)));
-  const BUFFER_MS = 10 * 60000;
-  const STEP_MS = 15 * 60000;
 
   const horizonEnd = new Date(now.getTime() + 4 * 24 * 60 * 60000);
   const { busyBlocks, planBlocks } = getVisibleBusyAndPlanEvents_(now, horizonEnd);
@@ -615,15 +735,14 @@ function findScheduleSlotsForTask(title, requestedMin, sourceType, parentId, ite
 
   for (let d = 0; d < 4; d++) {
     const dayObj = new Date(now.getTime() + d * 24 * 60 * 60000);
-    const dateStr = Utilities.formatDate(dayObj, PM_TZ, 'yyyy-MM-dd');
-    const tzOffset = Utilities.formatDate(dayObj, PM_TZ, 'XXX');
-    const dayName = d === 0 ? 'Today' : (d === 1 ? 'Tomorrow' : Utilities.formatDate(dayObj, PM_TZ, 'EEE, MMM d'));
+    const dateStr = Utilities.formatDate(dayObj, tz, 'yyyy-MM-dd');
+    const tzOffset = Utilities.formatDate(dayObj, tz, 'XXX');
+    const dayName = d === 0 ? 'Today' : (d === 1 ? 'Tomorrow' : Utilities.formatDate(dayObj, tz, 'EEE, MMM d'));
 
     let windowStart = new Date(`${dateStr}T07:30:00${tzOffset}`);
-    const windowEnd = new Date(`${dateStr}T19:00:00${tzOffset}`);
+    const windowEnd = new Date(`${dateStr}T${String(cutoffHour).padStart(2, '0')}:00:00${tzOffset}`);
 
     if (d === 0) {
-      // Round current time up to the next 5-minute increment
       const roundedNow = new Date(Math.ceil(now.getTime() / (5 * 60000)) * (5 * 60000));
       if (roundedNow > windowStart) windowStart = roundedNow;
     }
@@ -642,31 +761,29 @@ function findScheduleSlotsForTask(title, requestedMin, sourceType, parentId, ite
         const matchingPlan = planBlocks.find(p => slotStart >= p.start.getTime() && slotEnd <= p.end.getTime());
         const startDateObj = new Date(slotStart);
         const endDateObj = new Date(slotEnd);
-        const start12 = Utilities.formatDate(startDateObj, PM_TZ, 'h:mm a');
-        const end12 = Utilities.formatDate(endDateObj, PM_TZ, 'h:mm a');
+        const start12 = Utilities.formatDate(startDateObj, tz, 'h:mm a');
+        const end12 = Utilities.formatDate(endDateObj, tz, 'h:mm a');
 
         candidates.push({
           slotStartMs: slotStart,
           dateStr: dateStr,
-          startTime24: Utilities.formatDate(startDateObj, PM_TZ, 'HH:mm'),
+          startTime24: Utilities.formatDate(startDateObj, tz, 'HH:mm'),
           durationMin: durationMin,
           isPlan: Boolean(matchingPlan),
           label: `${dayName} • ${start12} – ${end12}`,
-          sublabel: matchingPlan ? `Inside ${matchingPlan.title} (10m buffer protected)` : 'Open window (10m buffer protected)',
-          shortBadge: `${d === 0 ? 'Today' : Utilities.formatDate(startDateObj, PM_TZ, 'EEE')} ${start12}`
+          sublabel: matchingPlan
+            ? `Inside ${matchingPlan.title} (${cfg.bufferMins}m buffer protected)`
+            : `Open window (${cfg.bufferMins}m buffer protected)`,
+          shortBadge: `${d === 0 ? 'Today' : Utilities.formatDate(startDateObj, tz, 'EEE')} ${start12}`
         });
       }
     }
   }
 
   if (candidates.length === 0) {
-    throw new Error('No open slots with a 10-minute buffer found before 7:00 PM in the next 3 days.');
+    throw new Error(`No open slots with a ${cfg.bufferMins}-minute buffer found before ${cutoffLabel} in the next 3 days.`);
   }
 
-  // Pick up to 3 well-spaced slots:
-  // 1) Earliest Plan-period slot today (or earliest overall slot)
-  // 2) Next distinct window at least 45 minutes later
-  // 3) Next distinct window on a later block or tomorrow
   const chosen = [];
   const todayPlan = candidates.find(c => c.dateStr === candidates[0].dateStr && c.isPlan);
   chosen.push(todayPlan || candidates[0]);
@@ -688,10 +805,9 @@ function findScheduleSlotsForTask(title, requestedMin, sourceType, parentId, ite
   };
 }
 
-/**
- * Books the user-approved calendar slot and stamps a scheduled badge onto the task item.
- */
 function approveScheduledSlot(spec) {
+  const cfg = getUserConfig_();
+  const tz = cfg.timezone;
   const title = String(spec.title || 'Focus Task').trim();
   const dateStr = String(spec.dateStr || '').trim();
   const startTime24 = String(spec.startTime24 || '').trim();
@@ -711,16 +827,15 @@ function approveScheduledSlot(spec) {
       startTimeStr: startTime24,
       durationMin: durationMin,
       twoMinStart: `Open ${title}`,
-      stoppingRule: `Stop cleanly after ${durationMin}m for a 10m brain break`
+      stoppingRule: `Stop cleanly after ${durationMin}m for a ${cfg.bufferMins}m brain break`
     }]);
   } else {
-    const tzOffset = Utilities.formatDate(new Date(), PM_TZ, 'XXX');
+    const tzOffset = Utilities.formatDate(new Date(), tz, 'XXX');
     const startDt = new Date(`${dateStr}T${startTime24}:00${tzOffset}`);
     const endDt = new Date(startDt.getTime() + durationMin * 60000);
     CalendarApp.getDefaultCalendar().createEvent(`[Focus] ${title}`, startDt, endDt);
   }
 
-  // Stamp the scheduled time badge onto the underlying Running To-Do or Project item
   if (spec.sourceType === 'RUNNING_TODO' && spec.itemId) {
     const sheet = ensureRunningTodosSheet_();
     const lastRow = sheet.getLastRow();
@@ -756,6 +871,7 @@ function approveScheduledSlot(spec) {
 /* ================= PROJECT CARDS & BREAKDOWN ================= */
 
 function breakDownProjectWithAI(projectId) {
+  const tz = getUserConfig_().timezone;
   const cards = readProjectCards_(true);
   const project = cards.find(c => c.projectId === String(projectId));
   if (!project) throw new Error('Project card not found.');
@@ -798,6 +914,7 @@ ${currentItems}`;
     .map(text => ({
       id: 'CHK_' + Utilities.getUuid().slice(0, 6).toUpperCase(),
       text: text,
+      estMin: 15,
       done: false,
       scheduledSlot: ''
     }));
@@ -805,7 +922,7 @@ ${currentItems}`;
   if (newChecklist.length > 0) {
     const sheet = ensureProjectsSheet_();
     const data = sheet.getDataRange().getValues();
-    const nowStr = Utilities.formatDate(new Date(), PM_TZ, 'yyyy-MM-dd HH:mm');
+    const nowStr = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd HH:mm');
     for (let i = 1; i < data.length; i++) {
       if (String(data[i][0]) === String(projectId)) {
         sheet.getRange(i + 1, 8).setValue(JSON.stringify(newChecklist));
@@ -819,11 +936,12 @@ ${currentItems}`;
 }
 
 function archiveAllActiveProjects() {
+  const tz = getUserConfig_().timezone;
   const sheet = ensureProjectsSheet_();
   const lastRow = sheet.getLastRow();
   if (lastRow < 2) return [];
 
-  const nowStr = Utilities.formatDate(new Date(), PM_TZ, 'yyyy-MM-dd HH:mm');
+  const nowStr = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd HH:mm');
   const data = sheet.getRange(2, 1, lastRow - 1, 10).getValues();
   for (let i = 0; i < data.length; i++) {
     if (String(data[i][9] || 'Active').trim() !== 'Archived') {
@@ -836,9 +954,10 @@ function archiveAllActiveProjects() {
 }
 
 function archiveProjectCard(projectId) {
+  const tz = getUserConfig_().timezone;
   const sheet = ensureProjectsSheet_();
   const data = sheet.getDataRange().getValues();
-  const nowStr = Utilities.formatDate(new Date(), PM_TZ, 'yyyy-MM-dd HH:mm');
+  const nowStr = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd HH:mm');
 
   for (let i = 1; i < data.length; i++) {
     if (String(data[i][0]) === String(projectId)) {
@@ -855,8 +974,9 @@ function createProjectCard(projectSpec) {
     throw new Error('Project title is required.');
   }
 
+  const tz = getUserConfig_().timezone;
   const sheet = ensureProjectsSheet_();
-  const nowStr = Utilities.formatDate(new Date(), PM_TZ, 'yyyy-MM-dd HH:mm');
+  const nowStr = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd HH:mm');
   const projectId = 'PRJ_' + Utilities.getUuid().slice(0, 6).toUpperCase();
 
   const rawItems = Array.isArray(projectSpec.checklistItems) ? projectSpec.checklistItems : [];
@@ -866,6 +986,7 @@ function createProjectCard(projectSpec) {
     .map(text => ({
       id: 'CHK_' + Utilities.getUuid().slice(0, 6).toUpperCase(),
       text: text,
+      estMin: 15,
       done: false,
       scheduledSlot: ''
     }));
@@ -896,7 +1017,7 @@ function createProjectFromDescription(rawDescription) {
   }
 
   const scrubbed = typeof scrubPII === 'function' ? scrubPII(input) : input;
-  const prompt = `Joel wants to set up a Project Card with a clear Description & Breakdown Guide so future work can be chipped away in 15-minute increments.
+  const prompt = `The user wants to set up a Project Card with a clear Description & Breakdown Guide so future work can be chipped away in 15-minute increments.
 Extract:
 1. "name": Clear project title.
 2. "tier": Best matching portfolio tier.
@@ -948,9 +1069,10 @@ ${scrubbed}`;
 }
 
 function toggleProjectChecklistItem(projectId, itemId, isDone) {
+  const tz = getUserConfig_().timezone;
   const sheet = ensureProjectsSheet_();
   const data = sheet.getDataRange().getValues();
-  const nowStr = Utilities.formatDate(new Date(), PM_TZ, 'yyyy-MM-dd HH:mm');
+  const nowStr = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd HH:mm');
 
   for (let i = 1; i < data.length; i++) {
     if (String(data[i][0]) === String(projectId)) {
@@ -967,13 +1089,15 @@ function toggleProjectChecklistItem(projectId, itemId, isDone) {
   return readProjectCards_(true);
 }
 
-function addProjectChecklistItem(projectId, text) {
+function addProjectChecklistItem(projectId, text, estMin) {
   const clean = String(text || '').trim();
   if (!clean) return readProjectCards_(true);
 
+  const tz = getUserConfig_().timezone;
   const sheet = ensureProjectsSheet_();
   const data = sheet.getDataRange().getValues();
-  const nowStr = Utilities.formatDate(new Date(), PM_TZ, 'yyyy-MM-dd HH:mm');
+  const nowStr = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd HH:mm');
+  const mins = Math.max(5, Math.min(90, Number(estMin) || 15));
 
   for (let i = 1; i < data.length; i++) {
     if (String(data[i][0]) === String(projectId)) {
@@ -982,6 +1106,7 @@ function addProjectChecklistItem(projectId, text) {
       list.push({
         id: 'CHK_' + Utilities.getUuid().slice(0, 6).toUpperCase(),
         text: clean,
+        estMin: mins,
         done: false,
         scheduledSlot: ''
       });
@@ -994,9 +1119,10 @@ function addProjectChecklistItem(projectId, text) {
 }
 
 function updateProjectMetadata(projectId, phase, deadline, pacingRule, notes, name) {
+  const tz = getUserConfig_().timezone;
   const sheet = ensureProjectsSheet_();
   const data = sheet.getDataRange().getValues();
-  const nowStr = Utilities.formatDate(new Date(), PM_TZ, 'yyyy-MM-dd HH:mm');
+  const nowStr = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd HH:mm');
 
   for (let i = 1; i < data.length; i++) {
     if (String(data[i][0]) === String(projectId)) {
@@ -1019,6 +1145,7 @@ function getOrCreateCosLabel_() {
 }
 
 function extractThreadDigest_(thread, sourceLabel, userEmail) {
+  const tz = getUserConfig_().timezone;
   const msgs = thread.getMessages();
   const recentMsgs = msgs.slice(-3);
   const latest = recentMsgs[recentMsgs.length - 1];
@@ -1040,20 +1167,21 @@ function extractThreadDigest_(thread, sourceLabel, userEmail) {
         .replace(/<[^>]+>/g, ' ');
     }
     plain = plain.replace(/\s+/g, ' ').trim().slice(0, idx === recentMsgs.length - 1 ? 900 : 450);
-    const dStr = Utilities.formatDate(m.getDate(), PM_TZ, 'MMM d, h:mm a');
+    const dStr = Utilities.formatDate(m.getDate(), tz, 'MMM d, h:mm a');
     return `  [Msg ${idx + 1}/${recentMsgs.length} • ${dStr} • From: ${m.getFrom()}]: ${plain}`;
   }).join('\n');
 
   return `THREAD_ID: ${thread.getId()}
 SOURCE: [${sourceLabel}]
 FLAGS: ${flags || 'INBOX'}
-LAST_SENDER: ${sentByUser ? 'Joel (already replied last — only flag if a self-reminder/starred)' : latestFrom}
+LAST_SENDER: ${sentByUser ? 'User (already replied last — only flag if a self-reminder/starred)' : latestFrom}
 SUBJECT: ${thread.getFirstMessageSubject()}
 CONVERSATION:
 ${threadBody}`;
 }
 
 function scanGmailForActionItems(customQuery) {
+  const tz = getUserConfig_().timezone;
   const rawFilter = String(customQuery || '').trim();
   let threads = [];
   let queryUsed = rawFilter;
@@ -1104,7 +1232,7 @@ function scanGmailForActionItems(customQuery) {
   if (
     typeof SCHOOL_BRIDGE_URL === 'string' &&
     SCHOOL_BRIDGE_URL.startsWith('http') &&
-    !SCHOOL_BRIDGE_URL.includes('PASTE_COJOWA')
+    !SCHOOL_BRIDGE_URL.includes('PASTE_')
   ) {
     try {
       const fetchUrl = rawFilter
@@ -1114,19 +1242,19 @@ function scanGmailForActionItems(customQuery) {
       const rawBody = String(resp.getContentText() || '').trim();
 
       if (!rawBody.startsWith('{')) {
-        bridgeStatusNote = 'COJOWA bridge returned a login page (school domain blocks external Web Apps)';
+        bridgeStatusNote = 'Secondary bridge returned a login page';
       } else {
         const parsedBridge = JSON.parse(rawBody);
         if (parsedBridge.error) {
-          bridgeStatusNote = `COJOWA bridge error: ${parsedBridge.error}`;
+          bridgeStatusNote = `Bridge error: ${parsedBridge.error}`;
         } else {
           const schoolThreads = parsedBridge.threads || [];
           schoolCount = schoolThreads.length;
           schoolDigest = schoolThreads.map(st => {
             permalinkMap[st.threadId] = st.permalink || ('https://mail.google.com/mail/#all/' + String(st.threadId).replace(/^SCHOOL_/, ''));
-            const dStr = Utilities.formatDate(new Date(st.date), PM_TZ, 'MMM d, h:mm a');
+            const dStr = Utilities.formatDate(new Date(st.date), tz, 'MMM d, h:mm a');
             return `THREAD_ID: ${st.threadId}
-SOURCE: [COJOWA School Email]
+SOURCE: [Secondary Email]
 FLAGS: ${st.flags || 'INBOX'}
 LAST_SENDER: ${st.from}
 DATE: ${dStr}
@@ -1137,11 +1265,13 @@ CONVERSATION:
         }
       }
     } catch (e) {
-      bridgeStatusNote = `COJOWA bridge unreachable: ${e.message}`;
+      bridgeStatusNote = `Bridge unreachable: ${e.message}`;
     }
   }
 
-  const scanSummary = `Scanned ${threads.length} untriaged personal + ${schoolCount} COJOWA threads`
+  const scanSummary = schoolCount > 0
+    ? `Scanned ${threads.length} untriaged primary + ${schoolCount} secondary threads`
+    : `Scanned ${threads.length} untriaged inbox threads`
     + (bridgeStatusNote ? ` (${bridgeStatusNote})` : '');
 
   const combinedDigest = [emailDigest, schoolDigest].filter(Boolean).join('\n\n---\n\n');
@@ -1160,10 +1290,10 @@ CONVERSATION:
 
   const scrubbed = typeof scrubPII === 'function' ? scrubPII(combinedDigest) : combinedDigest;
 
-  const prompt = `Scan these untriaged email threads (from Joel's Personal Gmail and COJOWA School Email) and extract EVERY thread that requires a reply, decision, follow-up, deliverable, or action from him.
+  const prompt = `Scan these untriaged email threads and extract EVERY thread that requires a reply, decision, follow-up, deliverable, or action from the user.
 
 CAST A WIDE NET FOR REAL HUMAN & WORK ITEMS:
-- Include direct questions, soft check-ins ("thoughts?", "when are you free?", "following up"), scheduling requests, student/parent/colleague inquiries, school admin deadlines, grad school / consulting correspondence, bills/payments due, and Google Docs/Drive comment notifications mentioning him.
+- Include direct questions, soft check-ins ("thoughts?", "when are you free?", "following up"), scheduling requests, student/parent/colleague inquiries, admin deadlines, correspondence, bills/payments due, and Google Docs/Drive comment notifications mentioning the user.
 - If a thread is STARRED or UNREAD from a real person/organization, treat it as likely actionable unless it is clearly a marketing newsletter or automated receipt.
 - Look across ALL messages in CONVERSATION (not just the last line), because the actual ask is often in Msg 1 or Msg 2 when Msg 3 is a short bump.
 - Ignore only true spam, promotional newsletters, and automated order/shipping receipts with nothing to do.
@@ -1176,7 +1306,7 @@ ${scrubbed}
 
 For each actionable email found:
 - "thread_id": Exact THREAD_ID from above.
-- "sender_short": Sender name/org, prefixed with "[COJOWA] " if SOURCE is [COJOWA School Email].
+- "sender_short": Sender name/org.
 - "subject": Email subject.
 - "action_title": Crisp 1-line action item starting with a verb.
 - "deadline_hint": Mentioned deadline, "Starred", or "No hard deadline".
@@ -1243,10 +1373,6 @@ For each actionable email found:
   };
 }
 
-/**
- * Applies the "ChiefOfStaff" label (so it never resurfaces in Chief of Staff), archives, or trashes a thread.
- * action: 'tag' (keep in Gmail inbox, mark triaged), 'archive' (tag + archive), or 'trash' (move to Trash).
- */
 function performGmailThreadAction(threadId, action) {
   const idStr = String(threadId || '').trim();
   if (!idStr) return { ok: false };
@@ -1255,7 +1381,7 @@ function performGmailThreadAction(threadId, action) {
     if (
       typeof SCHOOL_BRIDGE_URL === 'string' &&
       SCHOOL_BRIDGE_URL.startsWith('http') &&
-      !SCHOOL_BRIDGE_URL.includes('PASTE_COJOWA')
+      !SCHOOL_BRIDGE_URL.includes('PASTE_')
     ) {
       const url = `${SCHOOL_BRIDGE_URL}&action=${encodeURIComponent(action)}&threadId=${encodeURIComponent(idStr)}`;
       UrlFetchApp.fetch(url, { muteHttpExceptions: true });
@@ -1263,8 +1389,8 @@ function performGmailThreadAction(threadId, action) {
     return {
       ok: true,
       message: action === 'trash'
-        ? 'Deleted in COJOWA Gmail.'
-        : (action === 'archive' ? 'Archived in COJOWA Gmail.' : `Tagged "${COS_GMAIL_LABEL}" (stays in COJOWA inbox, won't reappear).`)
+        ? 'Deleted in secondary Gmail.'
+        : (action === 'archive' ? 'Archived in secondary Gmail.' : `Tagged "${COS_GMAIL_LABEL}" (kept in inbox, won't reappear).`)
     };
   }
 
@@ -1305,10 +1431,6 @@ function bulkTagGmailThreads(threadIds) {
   };
 }
 
-/**
- * Adds a Gmail action item to a Project or Running To-Do and tags the email "ChiefOfStaff"
- * so it stays visible in Gmail while never re-appearing in the Chief of Staff scanner.
- */
 function importGmailItem(actionType, projectId, itemText, category, threadId) {
   const cleanText = String(itemText || '').trim();
   if (!cleanText) throw new Error('Action item text is required.');
@@ -1320,7 +1442,7 @@ function importGmailItem(actionType, projectId, itemText, category, threadId) {
   }
 
   if (actionType === 'ADD_TO_PROJECT' && projectId) {
-    const cards = addProjectChecklistItem(projectId, cleanText);
+    const cards = addProjectChecklistItem(projectId, cleanText, 15);
     const target = cards.find(c => c.projectId === String(projectId));
     return {
       message: `Added to "${target ? target.name : 'Project'}" & tagged "${COS_GMAIL_LABEL}"`,
@@ -1339,6 +1461,7 @@ function importGmailItem(actionType, projectId, itemText, category, threadId) {
 
 function syncCompletedTaskToProjectCard_(taskTitle, projectIdHint) {
   if (!taskTitle) return;
+  const tz = getUserConfig_().timezone;
   const cleanTarget = String(taskTitle)
     .replace(/^\[Focus\]\s*/i, '')
     .replace(/\s*\(\d+\/\d+\)\s*$/, '')
@@ -1347,7 +1470,7 @@ function syncCompletedTaskToProjectCard_(taskTitle, projectIdHint) {
 
   const sheet = ensureProjectsSheet_();
   const data = sheet.getDataRange().getValues();
-  const nowStr = Utilities.formatDate(new Date(), PM_TZ, 'yyyy-MM-dd HH:mm');
+  const nowStr = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd HH:mm');
 
   for (let i = 1; i < data.length; i++) {
     if (String(data[i][9] || 'Active').trim() === 'Archived') continue;
