@@ -1,14 +1,12 @@
 /**
- * AutoScheduler.gs (v8 — Project-Card Aware, Zero-Repeat Suggestions & Default-Free Canvas)
+ * AutoScheduler.gs — Project-Card Aware Open-Slot Suggester & Calendar Block Writer
  */
 
-const SCHED_TZ = typeof TIMEZONE !== 'undefined' ? TIMEZONE : 'America/Bogota';
-const SCHED_CUTOFF = typeof HARD_CUTOFF_HOUR !== 'undefined' ? HARD_CUTOFF_HOUR : 19;
-
-/**
- * Proactive Open-Slot Suggester (Max 3 ranked choices, strictly excluding completed/scheduled work).
- */
 function suggestForOpenSlot(dateStr, startTime24, durationMin, slotTitle) {
+  const cfg = getUserConfig_();
+  const tz = cfg.timezone;
+  const tzOffset = Utilities.formatDate(new Date(), tz, 'XXX');
+
   let targetDate = dateStr;
   let targetStart = startTime24;
   let targetDur = Number(durationMin) || 60;
@@ -26,10 +24,8 @@ function suggestForOpenSlot(dateStr, startTime24, durationMin, slotTitle) {
     label = `${first.day_name} ${first.energy_type}`;
   }
 
-  const slotStartDate = new Date(`${targetDate}T${targetStart}:00-05:00`);
-  const dayName = Utilities.formatDate(slotStartDate, SCHED_TZ, 'EEEE');
-  const dow = Number(Utilities.formatDate(slotStartDate, SCHED_TZ, 'u')) % 7;
-  const isHeavyTeachingDay = dow === 2 || dow === 4;
+  const slotStartDate = new Date(`${targetDate}T${targetStart}:00${tzOffset}`);
+  const dayName = Utilities.formatDate(slotStartDate, tz, 'EEEE');
   const cappedDur = Math.min(Math.max(targetDur, 15), 60);
 
   const cards = typeof getProjectCards === 'function' ? getProjectCards() : [];
@@ -41,13 +37,12 @@ function suggestForOpenSlot(dateStr, startTime24, durationMin, slotTitle) {
     ? getCompletionAndScheduleContext_()
     : { doneTasks: [], scheduledTasks: [], calendarEvents: [] };
 
-  const prompt = `Joel wants 3 ranked, high-leverage suggestions for his next open calendar window.
+  const prompt = `Suggest up to 3 ranked, high-leverage tasks for this open calendar window.
 
 OPEN WINDOW DETAILS:
 - Window: ${label}
 - Day & Date: ${dayName} (${targetDate})
 - Start Time: ${targetStart} | Available Duration: ${targetDur} minutes (max block ${cappedDur} min)
-- Energy Constraint: ${isHeavyTeachingDay ? 'HEAVY TEACHING DAY (Tuesday/Thursday) — suggest ONLY low-cognitive-load tasks: 15–20 min Spanish homework sprint, video script outlining, or rubric batching. NO heavy coding.' : 'Standard/Deep energy day — prefer 60-minute chunks for Tier 1A/1B deep work if >= 60m is available, plus a 15–20 min Spanish homework micro-sprint option.'}
 
 LIVE PROJECT CARDS & OPEN CHECKLIST ITEMS:
 ${projectsSummary}
@@ -55,12 +50,11 @@ ${projectsSummary}
 STRICT EXCLUSION LIST — ALREADY DONE OR ALREADY SCHEDULED (NEVER SUGGEST THESE):
 - Completed Tasks: ${history.doneTasks.join('; ') || 'None'}
 - Already Scheduled: ${history.scheduledTasks.join('; ') || 'None'}
-- Recent/Upcoming Calendar Events: ${history.calendarEvents.join('; ') || 'None'}
 
-INSTRUCTIONS (SATISFICING CAP = MAX 3 RANKED OPTIONS):
-1. Return exactly 3 ranked options drawn from OPEN (unchecked) checklist items across Joel's project cards.
-2. NEVER pitch anything that overlaps with Completed Tasks, checked-off items, Already Scheduled blocks, or Calendar Events.
-3. Prefer 60-minute chunks when >= 60m is free; cap Spanish homework strictly at 15 or 20 minutes.`;
+INSTRUCTIONS:
+1. Return up to 3 ranked options drawn from open checklist items across the user's project cards (use the exact project_id and project name for project_tag).
+2. NEVER pitch anything that overlaps with Completed Tasks or Already Scheduled blocks.
+3. Fit duration_min cleanly inside ${targetDur} minutes.`;
 
   const schema = {
     type: 'OBJECT',
@@ -72,15 +66,9 @@ INSTRUCTIONS (SATISFICING CAP = MAX 3 RANKED OPTIONS):
           type: 'OBJECT',
           properties: {
             rank: { type: 'INTEGER' },
-            project_id: {
-              type: 'STRING',
-              enum: ['PRJ_WAL', 'PRJ_COJOWA', 'PRJ_AIPOLICY', 'PRJ_SPANISH', 'PRJ_SANDBOX']
-            },
+            project_id: { type: 'STRING' },
             project_tag: { type: 'STRING' },
-            tier: {
-              type: 'STRING',
-              enum: ['Tier 1A - Teaching', 'Tier 1B - Consulting/PD', 'Tier 2 - AI Policy', 'Personal / Spanish & Ops', 'Tier 4 - Sandbox/Icebox']
-            },
+            tier: { type: 'STRING' },
             title: { type: 'STRING' },
             duration_min: { type: 'INTEGER' },
             why_now: { type: 'STRING' },
@@ -106,22 +94,25 @@ INSTRUCTIONS (SATISFICING CAP = MAX 3 RANKED OPTIONS):
     dateStr: targetDate,
     dayName: dayName,
     startTime24: targetStart,
-    windowLabel: `${dayName} ${targetDate} @ ${Utilities.formatDate(slotStartDate, SCHED_TZ, 'h:mm a')} (${label})`,
+    windowLabel: `${dayName} ${targetDate} @ ${Utilities.formatDate(slotStartDate, tz, 'h:mm a')} (${label})`,
     advice: res.window_advice,
     options: (res.options || []).slice(0, 3).map(opt => ({
       ...opt,
-      duration_min: Math.min(Math.max(Number(opt.duration_min) || 60, 15), targetDur)
+      duration_min: Math.min(Math.max(Number(opt.duration_min) || 30, 15), targetDur)
     }))
   };
 }
 
-/**
- * Writes approved meetings, anchors & focus blocks to Google Calendar and links them to Project Cards.
- */
 function commitScheduledBlocks(blocks) {
   if (!blocks || blocks.length === 0) {
     throw new Error('No blocks selected to write to Google Calendar.');
   }
+
+  const cfg = getUserConfig_();
+  const tz = cfg.timezone;
+  const cutoffHour = cfg.cutoffHour;
+  const cutoffLabel = formatCutoffLabel_(cutoffHour);
+  const tzOffset = Utilities.formatDate(new Date(), tz, 'XXX');
 
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const queueSheet = ss.getSheetByName('Task_Queue');
@@ -130,12 +121,12 @@ function commitScheduledBlocks(blocks) {
   const freeRegex = getFreePeriodRegex_();
 
   const colorMap = {
-    'Tier 1A - Teaching': '9',           // Blueberry
-    'Tier 1B - Consulting/PD': '10',     // Basil Green
-    'Tier 2 - AI Policy': '3',           // Grape
-    'Personal / Spanish & Ops': '6',     // Tangerine
-    'Tier 4 - Sandbox/Icebox': '5',      // Banana
-    'Protected Anchor / Recovery': '2'   // Sage Green
+    'Tier 1A - Teaching': '9',
+    'Tier 1B - Consulting/PD': '10',
+    'Tier 2 - AI Policy': '3',
+    'Personal / Spanish & Ops': '6',
+    'Tier 4 - Sandbox/Icebox': '5',
+    'Protected Anchor / Recovery': '2'
   };
 
   let createdCount = 0;
@@ -144,13 +135,13 @@ function commitScheduledBlocks(blocks) {
   blocks.forEach(b => {
     if (b.writeToCalendar === false) return;
 
-    const startDate = new Date(`${b.dateStr}T${b.startTimeStr}:00-05:00`);
+    const startDate = new Date(`${b.dateStr}T${b.startTimeStr}:00${tzOffset}`);
     const endDate = new Date(startDate.getTime() + Number(b.durationMin) * 60000);
 
-    const endHour = Number(Utilities.formatDate(endDate, SCHED_TZ, 'H'));
-    const endMin = Number(Utilities.formatDate(endDate, SCHED_TZ, 'm'));
-    if (endHour > SCHED_CUTOFF || (endHour === SCHED_CUTOFF && endMin > 0)) {
-      skipped.push(`${b.title} (crosses 7:00 PM cutoff)`);
+    const endHour = Number(Utilities.formatDate(endDate, tz, 'H'));
+    const endMin = Number(Utilities.formatDate(endDate, tz, 'm'));
+    if (endHour > cutoffHour || (endHour === cutoffHour && endMin > 0)) {
+      skipped.push(`${b.title} (crosses ${cutoffLabel} cutoff)`);
       return;
     }
 
@@ -186,20 +177,20 @@ function commitScheduledBlocks(blocks) {
       b.projectTag ? `Project: ${b.projectTag}` : '',
       `Tier: ${b.tier}`,
       `2-Min Entry Action: ${b.twoMinStart}`,
-      `85% Stopping Rule: ${b.stoppingRule}`
+      `Stopping Rule: ${b.stoppingRule}`
     ].filter(Boolean).join('\n');
 
     const eventResource = {
       summary: summaryTitle,
       description: descLines,
-      start: { dateTime: startDate.toISOString(), timeZone: SCHED_TZ },
-      end: { dateTime: endDate.toISOString(), timeZone: SCHED_TZ },
+      start: { dateTime: startDate.toISOString(), timeZone: tz },
+      end: { dateTime: endDate.toISOString(), timeZone: tz },
       colorId: colorMap[b.tier] || '9',
       reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 10 }] }
     };
 
     const createdEvent = Calendar.Events.insert(eventResource, 'primary');
-    const formattedSlot = Utilities.formatDate(startDate, SCHED_TZ, 'EEE MMM d, h:mm a');
+    const formattedSlot = Utilities.formatDate(startDate, tz, 'EEE MMM d, h:mm a');
 
     if (!isFixed && queueSheet) {
       let updatedExisting = false;
@@ -220,7 +211,7 @@ function commitScheduledBlocks(blocks) {
         const newTaskId = 'TSK_' + Utilities.getUuid().slice(0, 6).toUpperCase();
         queueSheet.appendRow([
           newTaskId,
-          Utilities.formatDate(new Date(), SCHED_TZ, 'yyyy-MM-dd HH:mm'),
+          Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd HH:mm'),
           b.title,
           b.tier,
           'Scheduled',
@@ -294,6 +285,7 @@ function getFreePeriodRegex_() {
 }
 
 function subtractIntervalsFromSlots_(slots, blockedIntervals) {
+  const tz = getUserConfig_().timezone;
   const result = [];
   let counter = 1;
 
@@ -326,8 +318,8 @@ function subtractIntervalsFromSlots_(slots, blockedIntervals) {
           is_school_period: Boolean(slot.is_school_period),
           date: slot.date,
           day_name: slot.day_name,
-          start_time: Utilities.formatDate(new Date(seg.start), SCHED_TZ, 'HH:mm'),
-          end_time: Utilities.formatDate(new Date(seg.end), SCHED_TZ, 'HH:mm'),
+          start_time: Utilities.formatDate(new Date(seg.start), tz, 'HH:mm'),
+          end_time: Utilities.formatDate(new Date(seg.end), tz, 'HH:mm'),
           start_ms: seg.start,
           end_ms: seg.end,
           available_min: availMin,
@@ -341,9 +333,14 @@ function subtractIntervalsFromSlots_(slots, blockedIntervals) {
 }
 
 function getAvailableCalendarSlots_(daysAhead) {
+  const cfg = getUserConfig_();
+  const tz = cfg.timezone;
+  const cutoffHour = cfg.cutoffHour;
+  const tzOffset = Utilities.formatDate(new Date(), tz, 'XXX');
+
   const now = new Date();
-  const todayMidStr = Utilities.formatDate(now, SCHED_TZ, 'yyyy-MM-dd');
-  const anchorNoon = new Date(`${todayMidStr}T12:00:00-05:00`);
+  const todayMidStr = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
+  const anchorNoon = new Date(`${todayMidStr}T12:00:00${tzOffset}`);
 
   const rangeStart = new Date(now.getTime());
   const rangeEnd = new Date(anchorNoon.getTime() + daysAhead * 86400000);
@@ -370,7 +367,7 @@ function getAvailableCalendarSlots_(daysAhead) {
         const title = String(ev.summary || '');
         const evStart = new Date(ev.start.dateTime).getTime();
         const evEnd = new Date(ev.end.dateTime).getTime();
-        const evDateStr = Utilities.formatDate(new Date(evStart), SCHED_TZ, 'yyyy-MM-dd');
+        const evDateStr = Utilities.formatDate(new Date(evStart), tz, 'yyyy-MM-dd');
 
         if (freeRegex.test(title)) {
           planEvents.push({
@@ -394,14 +391,14 @@ function getAvailableCalendarSlots_(daysAhead) {
 
   for (let d = 0; d < daysAhead; d++) {
     const dayDate = new Date(anchorNoon.getTime() + d * 86400000);
-    const dateStr = Utilities.formatDate(dayDate, SCHED_TZ, 'yyyy-MM-dd');
-    const dayName = Utilities.formatDate(dayDate, SCHED_TZ, 'EEEE');
-    const dow = Number(Utilities.formatDate(dayDate, SCHED_TZ, 'u')) % 7;
+    const dateStr = Utilities.formatDate(dayDate, tz, 'yyyy-MM-dd');
+    const dayName = Utilities.formatDate(dayDate, tz, 'EEEE');
+    const dow = Number(Utilities.formatDate(dayDate, tz, 'u')) % 7;
     const isWeekend = dow === 0 || dow === 6;
 
     const defaultStartStr = isWeekend ? '09:00' : '08:00';
-    let winStart = new Date(`${dateStr}T${defaultStartStr}:00-05:00`).getTime();
-    const winEnd = new Date(`${dateStr}T${String(SCHED_CUTOFF).padStart(2, '0')}:00:00-05:00`).getTime();
+    let winStart = new Date(`${dateStr}T${defaultStartStr}:00${tzOffset}`).getTime();
+    const winEnd = new Date(`${dateStr}T${String(cutoffHour).padStart(2, '0')}:00:00${tzOffset}`).getTime();
 
     planEvents
       .filter(p => p.date === dateStr)
@@ -412,20 +409,17 @@ function getAvailableCalendarSlots_(daysAhead) {
     if (winStart < minBufferNowMs) winStart = minBufferNowMs;
     if (winEnd - winStart < 15 * 60000) continue;
 
-    const isLightDay = dow === 2 || dow === 4;
     const energyLabel = isWeekend
       ? 'Weekend Open Canvas (1h chunks or 15-20m micro-sprints)'
-      : isLightDay
-        ? 'Tuesday/Thursday Open Window (Light Grading / Admin / 15-20m Micro-Sprint)'
-        : 'Weekday Open Window (Deep Work / Video Prep / Prototype)';
+      : 'Weekday Open Window';
 
     rawSlots.push({
       slot_id: `SLOT_${slotCounter++}`,
       is_school_period: false,
       date: dateStr,
       day_name: dayName,
-      start_time: Utilities.formatDate(new Date(winStart), SCHED_TZ, 'HH:mm'),
-      end_time: Utilities.formatDate(new Date(winEnd), SCHED_TZ, 'HH:mm'),
+      start_time: Utilities.formatDate(new Date(winStart), tz, 'HH:mm'),
+      end_time: Utilities.formatDate(new Date(winEnd), tz, 'HH:mm'),
       start_ms: winStart,
       end_ms: winEnd,
       available_min: Math.floor((winEnd - winStart) / 60000),
@@ -440,7 +434,7 @@ function getAvailableCalendarSlots_(daysAhead) {
       return {
         ...seg,
         is_school_period: true,
-        energy_type: `School Plan Period (${overlappingPlan.title})`
+        energy_type: `Open Plan Window (${overlappingPlan.title})`
       };
     }
     return seg;
