@@ -69,7 +69,7 @@ function jsonResponse_(obj) {
  * to audit Tier 1A/1B execution, parked loops, API token usage, and Gatekeeper calibration.
  */
 function runWeeklyCalibrationAudit() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getUserSpreadsheet_();
   const queueSheet = ss.getSheetByName('Task_Queue');
   const auditSheet = ss.getSheetByName('Audit_Log');
 
